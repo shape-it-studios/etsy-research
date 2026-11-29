@@ -173,7 +173,7 @@ details[open] summary { margin-bottom: 12px; }
       <button class="tab" data-tab="listing" type="button"><span class="dot"></span>Listing</button>
     </div>
     <div class="go">
-      <label class="check" id="driveBox" hidden title="Saves the templates, guides, images, listing text and artwork to Stencils / Template Builder / product name in Google Drive"><input type="checkbox" id="driveToo" checked> <span>Save to Drive</span></label>
+      <label class="check" id="driveBox" hidden title="Saves the templates, guides, images, listing text and artwork to New Templates / theme / template name in Google Drive"><input type="checkbox" id="driveToo" checked> <span>Save to Drive</span></label>
       <label class="check" id="eachBox" hidden title="Also makes listing images and text for each sheet, so each can be listed on its own as well as in the bundle"><input type="checkbox" id="eachToo"> <span>Also list each on its own</span></label>
       <div class="status" id="astatus" role="status">Mark each tab "Looks good" to enable.</div>
       <button class="btn" id="allGo" type="button" disabled>Create full set (.zip)</button>
@@ -2516,22 +2516,23 @@ async function addArtwork(zip) {
     zip.folder('Artwork').file(`${nm}.${blob.type.includes('jpeg') ? 'jpg' : blob.type.includes('webp') ? 'webp' : 'png'}`, blob);
   }
 }
-// hosted only: copy every file in the set to Google Drive (Stencils / Template Builder / <product> / ...), replacing older copies
+// hosted only: copy every file in the set to Google Drive (New Templates / <theme> / <template name> / ...), replacing older copies
+const DRIVE_THEME = { christmas: 'Christmas', halloween: 'Halloween', fall: 'Fall & Thanksgiving', sports: 'Sports & Team Logos', everyday: 'Everyday', letters: 'Letters & Numbers', animals: 'Animals', dinosaurs: 'Dinosaurs' };
 async function driveCopy(zip, name, st) {
   if (!HOSTED || !sb || !$('driveToo').checked) return '';
   const list = []; zip.forEach((path, f) => { if (!f.dir) list.push([path, f]); });
-  const safe = name.replace(/[\\/]/g, '-');
+  const safe = name.replace(/[\\/]/g, '-'), themeDir = DRIVE_THEME[$('theme').value] || 'Everyday';
   let n = 0;
   try {
     for (const [path, f] of list) {
       st(`Saving to Drive ${++n} of ${list.length}…`);
       const parts = path.split('/'), file = parts.pop(), ext = file.split('.').pop().toLowerCase();
       const type = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', txt: 'text/plain', zip: 'application/zip' }[ext] || 'application/octet-stream';
-      const fd = new FormData(); fd.set('path', [safe, ...parts].join('/')); fd.set('file', new File([await f.async('blob')], file, { type }));
+      const fd = new FormData(); fd.set('path', [themeDir, safe, ...parts].join('/')); fd.set('file', new File([await f.async('blob')], file, { type }));
       const { error } = await sb.functions.invoke('drive-save', { body: fd });
       if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch (e) {} throw new Error(msg); }
     }
-    return `copied to Drive (Template Builder / ${safe})`;
+    return `copied to Drive (New Templates / ${themeDir} / ${safe})`;
   } catch (e) { return `Drive copy stopped after ${n - 1} of ${list.length}: ${e.message}`; }
 }
 // each sheet as its own product: images and listing text, built by briefly treating that sheet as the whole product

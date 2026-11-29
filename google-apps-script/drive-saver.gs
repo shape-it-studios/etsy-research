@@ -1,8 +1,8 @@
 // Shape It Studios: saves Template Builder files into Google Drive.
 // Deploy: Deploy > New deployment > Web app; Execute as: Me; Who has access: Anyone.
-// Files go into Stencils / Template Builder / <product> / ... ; a file with the same name is replaced.
+// Files go into New Templates / <theme> / <template name> / ... ; a file with the same name is replaced.
 const SECRET = 'PASTE_SECRET_HERE'; // the real value is in Supabase: app_settings.drive_secret
-const ROOT = '1bNpvXR8ZLp-HE37ZlsrOE4v69codhMmV'; // Stencils / Template Builder
+const ROOT = '1bR30vdwoqvdUdSaY0y7QSI_HOTpRaXtp'; // New Templates (shared with shapeitstudios)
 
 function doPost(e) {
   try {
