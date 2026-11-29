@@ -276,6 +276,33 @@ Listings:
     print(f"  classified {len(todo)} new listings")
 
 
+def name_candidates(conn, etsy, limit=400):
+    """Look up names for shops seen in searches but not tracked, so the dashboard can link to them."""
+    ids = [r[0] for r in conn.execute(
+        """select distinct h.shop_id from search_hits h
+           left join shops s on s.shop_id = h.shop_id
+           left join shop_names n on n.shop_id = h.shop_id
+           where h.snap_date >= current_date - 14 and s.shop_id is null and n.shop_id is null
+           limit %s""", (limit,))]
+    done = 0
+    for sid in ids:
+        try:
+            s = etsy.get(f"/shops/{sid}")
+        except requests.RequestException as e:
+            print(f"!! could not look up shop {sid}: {e}")
+            continue
+        if s:
+            conn.execute(
+                """insert into shop_names (shop_id, shop_name, listing_active_count) values (%s,%s,%s)
+                   on conflict (shop_id) do update set shop_name = excluded.shop_name,
+                     listing_active_count = excluded.listing_active_count, fetched_at = current_date""",
+                (sid, s["shop_name"], s.get("listing_active_count")))
+            done += 1
+    conn.commit()
+    if ids:
+        print(f"  named {done} candidate shops")
+
+
 def auto_track(conn, etsy):
     a = CFG["auto_track"]
     tracked = conn.execute("select count(*) from shops where tracked").fetchone()[0]
@@ -346,6 +373,8 @@ def run(etsy):
         classify(conn)
         print("Auto-track")
         auto_track(conn, etsy)
+        print("Candidate names")
+        name_candidates(conn, etsy)
 
 
 if __name__ == "__main__":
