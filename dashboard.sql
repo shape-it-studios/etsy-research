@@ -24,6 +24,8 @@ language sql stable security definer set search_path = public as $$
     select 1 from allowed_users where lower(email) = lower(auth.jwt() ->> 'email')
   );
 $$;
+revoke execute on function is_allowed() from public, anon;
+grant execute on function is_allowed() to authenticated;
 
 -- 2. Lock everything down, then open read access for allowed users
 revoke all on all tables in schema public from anon;
