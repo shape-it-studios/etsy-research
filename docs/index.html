@@ -75,7 +75,11 @@ input:focus-visible, button:focus-visible, select:focus-visible, textarea:focus-
 .textbox { margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: grid; gap: 10px; background: var(--bg); }
 .textbox canvas { width: 100%; height: auto; background: #fff; border: 1px solid var(--line); border-radius: 6px; }
 .textbox input[type=range] { width: 100%; accent-color: var(--accent); }
-.drow { display: grid; grid-template-columns: 44px minmax(0, 1fr) 30px 30px; gap: 6px; align-items: center; }
+.drow { display: grid; grid-template-columns: 14px 44px minmax(0, 1fr) 30px 30px; gap: 6px; align-items: center; border-radius: 6px; }
+.drow .grip { cursor: grab; color: var(--muted); font-size: 14px; line-height: 1; text-align: center; user-select: none; touch-action: none; }
+.drow.dragging { opacity: .45; }
+.drow.drop-above { box-shadow: 0 -2px 0 var(--accent); }
+.drow.drop-below { box-shadow: 0 2px 0 var(--accent); }
 .drow img { width: 44px; height: 44px; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 5px; }
 .ibtn { height: 30px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: 6px; cursor: pointer; font-size: 15px; line-height: 1; }
 .ibtn:hover { color: var(--accent); border-color: var(--accent); }
@@ -89,8 +93,9 @@ input:focus-visible, button:focus-visible, select:focus-visible, textarea:focus-
 .sheet-head b { font: 600 13px var(--body); flex: none; }
 .sheet-head small { font: 12px var(--mono); color: var(--muted); flex: 1; min-width: 0; }
 .sheet-head small.bad { color: var(--warn); }
-.line { display: grid; grid-template-columns: minmax(0, 1fr) 74px 58px 30px; gap: 5px; align-items: center; }
-.line.single { grid-template-columns: 74px 58px minmax(0, 1fr) 30px; }
+.line { display: grid; grid-template-columns: minmax(0, 1fr) 70px 54px 28px 28px; gap: 4px; align-items: center; }
+.line.single { grid-template-columns: 74px 58px minmax(0, 1fr) 28px 28px; }
+.line .ibtn { height: 28px; }
 .line select, .line input { padding: 6px 7px; font-size: 13.5px; }
 .line .unit span { right: 6px; font-size: 11px; }
 .line .unit input { padding-right: 22px; }
@@ -1463,7 +1468,8 @@ function productItems() {
     const k = d.id + '|' + l.v;
     if (!seen.has(k)) seen.set(k, { design: d, v: l.v, u: designUpright(d, l.v), copies: l.copies, sheet: s });
   }
-  return [...seen.values()];
+  const pos = d => designs.indexOf(d);
+  return [...seen.values()].map((it, i) => [it, i]).sort((a, b) => pos(a[0].design) - pos(b[0].design) || a[1] - b[1]).map(x => x[0]);
 }
 function productKind() {
   if (sheets.length === 1) return sheets[0].lines.length === 1 ? 'single' : 'set';
@@ -2154,13 +2160,45 @@ async function splitDesign(d) {
   isSample = false; $('sampleTag').hidden = true;
   productChanged();
 }
+// drag an artwork row by its grip to change the order: it sets the order of the listing images and the sheets
+function startReorder(e, row) {
+  e.preventDefault();
+  const box = $('designs'), rows = () => [...box.querySelectorAll('.drow')];
+  let target = null, below = false;
+  row.classList.add('dragging');
+  const mark = () => rows().forEach(r => { r.classList.toggle('drop-above', r === target && !below); r.classList.toggle('drop-below', r === target && below); });
+  const move = ev => {
+    target = null;
+    for (const r of rows()) { const b = r.getBoundingClientRect(); if (ev.clientY >= b.top - 3 && ev.clientY <= b.bottom + 3) { target = r; below = ev.clientY > b.top + b.height / 2; break; } }
+    if (!target) { const all = rows(), first = all[0].getBoundingClientRect(); target = ev.clientY < first.top ? all[0] : all[all.length - 1]; below = ev.clientY >= first.top; }
+    mark();
+  };
+  const up = () => {
+    document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up); document.removeEventListener('pointercancel', up);
+    row.classList.remove('dragging'); rows().forEach(r => r.classList.remove('drop-above', 'drop-below'));
+    if (!target || target === row) return;
+    const from = designs.findIndex(d => d.id === +row.dataset.did), moved = designs.splice(from, 1)[0];
+    let to = designs.findIndex(d => d.id === +target.dataset.did); if (below) to++;
+    designs.splice(to, 0, moved);
+    const cur = sheets[selSheet];
+    // sheets follow the artwork order (each by its first design); arrangements on the sheets are untouched
+    const rank = s => Math.min(...s.lines.map(l => designs.findIndex(d => d.id === l.did)));
+    sheets = sheets.map((s, i) => [s, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(x => x[0]);
+    selSheet = Math.max(0, sheets.indexOf(cur));
+    productChanged();
+  };
+  document.addEventListener('pointermove', move); document.addEventListener('pointerup', up); document.addEventListener('pointercancel', up);
+}
 function renderDesigns() {
   const box = $('designs'); box.innerHTML = '';
   const many = designs.length > 1;
   $('artLabel').textContent = many ? 'Artwork · design names' : 'Artwork';
   $('nameHint').textContent = many ? `The listing title and zip use the product name. Each design's own name labels its sheet's files (e.g. "${sheets[0] ? sheetLabel(sheets[0]) : 'Design'} - Printable Template.pdf").` : 'Used for the listing title and every file name.';
   designs.forEach(d => {
-    const row = document.createElement('div'); row.className = 'drow';
+    const row = document.createElement('div'); row.className = 'drow'; row.dataset.did = d.id;
+    const grip = document.createElement('span'); grip.className = 'grip'; grip.textContent = '⋮⋮'; grip.title = 'Drag to reorder'; grip.setAttribute('aria-hidden', 'true');
+    if (designs.length > 1) grip.addEventListener('pointerdown', e => startReorder(e, row)); else grip.style.visibility = 'hidden';
+    row.append(grip);
     const im = document.createElement('img'); im.alt = ''; im.src = d.url; im.style.transform = `rotate(${d.rot * 90}deg)`;
     const nm = document.createElement('input'); nm.type = 'text'; nm.value = d.name; nm.setAttribute('aria-label', 'Design name');
     nm.setAttribute('aria-label', designs.length > 1 ? 'Design name' : 'Name'); nm.placeholder = 'Design name';
@@ -2182,7 +2220,7 @@ function renderDesigns() {
     row.append(im, nm, rot, rm); box.append(row);
     const n = partsOf(d).length;
     if (n > 1) {
-      const sp = document.createElement('button'); sp.type = 'button'; sp.className = 'linkbtn'; sp.style.margin = '-2px 0 4px 50px';
+      const sp = document.createElement('button'); sp.type = 'button'; sp.className = 'linkbtn'; sp.style.margin = '-2px 0 4px 70px';
       sp.textContent = `✂ Split into ${n} separate designs`; sp.title = 'Each separate shape becomes its own design, so you can size it and put it on its own sheet';
       sp.addEventListener('click', () => splitDesign(d));
       box.append(sp);
@@ -2227,7 +2265,10 @@ function renderSheets() {
         act.textContent = '⇱'; act.title = 'Move to its own sheet';
         act.addEventListener('click', () => { s.lines.splice(li, 1); sheets.splice(si + 1, 0, { id: nextId++, lines: [{ ...l }] }); productChanged(); });
       } else { act.textContent = ''; act.disabled = true; act.style.visibility = 'hidden'; }
-      row.append(act); card.append(row);
+      const rmL = document.createElement('button'); rmL.type = 'button'; rmL.className = 'ibtn'; rmL.textContent = '×'; rmL.title = 'Remove from this sheet';
+      if (s.lines.length > 1) rmL.addEventListener('click', () => { s.lines.splice(li, 1); productChanged(); });
+      else { rmL.disabled = true; rmL.style.visibility = 'hidden'; }
+      row.append(act, rmL); card.append(row);
     });
     if (multiDesign) {
       const add = document.createElement('button'); add.type = 'button'; add.className = 'linkbtn'; add.textContent = '+ design on this sheet';
