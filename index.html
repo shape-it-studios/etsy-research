@@ -74,6 +74,11 @@
   .toggle input:checked + span::after { transform: translateX(16px); }
   .toggle input:disabled + span { cursor: not-allowed; opacity: .5; }
   .toggle input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .trackcell { display: flex; align-items: center; gap: 8px; }
+  .dismiss { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 6px; width: 24px; height: 22px; line-height: 1; cursor: pointer; padding: 0; }
+  .dismiss:hover { color: var(--accent); border-color: var(--accent); }
+  .bulk { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 12px; cursor: pointer; color: var(--muted); }
+  .bulk.armed { border-color: var(--accent); color: var(--accent); }
 
   .bars { display: inline-block; width: 60px; height: 6px; background: var(--dim-soft); border-radius: 3px; vertical-align: middle; margin-left: 6px; overflow: hidden; }
   .bars i { display: block; height: 100%; background: var(--accent); }
@@ -136,6 +141,7 @@
       <p class="intro">Every shop the daily searches have found selling yard-art style products. Switch a shop on to track it (its full catalogue, sales and reviews are pulled each morning). Switch it off to drop it from tracking and from the product ideas. Changes apply from the next morning's run.</p>
       <div class="bar">
         <div id="statusChips" style="display:flex;gap:6px;flex-wrap:wrap"></div>
+        <button id="bulkDismiss" class="bulk hidden"></button>
         <div class="spacer"></div>
         <input type="search" id="shopSearch" placeholder="Search shops or subjects">
       </div>
@@ -232,15 +238,15 @@ const STATUS_ORDER = { tracked: 0, candidate: 1, ignored: 2 };
 function shopName(r) { return r.shop_name && !/^shop_\d+$/.test(r.shop_name) ? r.shop_name : null; }
 
 function renderShops() {
-  const counts = { all: state.shops.length, tracked: 0, candidate: 0, ignored: 0 };
-  state.shops.forEach((r) => counts[r.status]++);
-  const labels = { all: "All", tracked: "Tracked", candidate: "Candidates", ignored: "Switched off" };
+  const counts = { all: 0, tracked: 0, candidate: 0, ignored: 0 };
+  state.shops.forEach((r) => { counts[r.status]++; if (r.status !== "ignored") counts.all++; });
+  const labels = { all: "Active", tracked: "Tracked", candidate: "Candidates", ignored: "Switched off" };
   $("statusChips").innerHTML = Object.keys(labels).map((k) =>
     `<button class="chip ${state.shopFilter === k ? "on" : ""}" data-f="${k}">${labels[k]}<span class="c">${counts[k]}</span></button>`).join("");
   $("statusChips").querySelectorAll("button").forEach((b) => b.onclick = () => { state.shopFilter = b.dataset.f; renderShops(); });
 
   const q = $("shopSearch").value.trim().toLowerCase();
-  let rows = state.shops.filter((r) => state.shopFilter === "all" || r.status === state.shopFilter);
+  let rows = state.shops.filter((r) => state.shopFilter === "all" ? r.status !== "ignored" : r.status === state.shopFilter);
   if (q) rows = rows.filter((r) => (shopName(r) || "").toLowerCase().includes(q) || (r.top_subjects || "").toLowerCase().includes(q));
   rows = sortRows(rows, state.shopSort);
 
@@ -264,13 +270,14 @@ function renderShops() {
     const name = shopName(r);
     const shopCell = name
       ? `<a href="https://www.etsy.com/shop/${encodeURIComponent(name)}" target="_blank" rel="noopener">${esc(name)}</a>`
-      : `Shop #${r.shop_id}` + (r.sample_listing_id ? `<span class="sub"><a href="https://www.etsy.com/listing/${r.sample_listing_id}" target="_blank" rel="noopener">see a listing</a> · name fills in once tracked</span>` : "");
+      : `Shop #${r.shop_id}` + `<span class="sub">name fills in after the next daily run</span>`;
+    const sampleLink = r.sample_listing_id ? `<span class="sub"><a href="https://www.etsy.com/listing/${r.sample_listing_id}" target="_blank" rel="noopener">see a listing</a></span>` : "";
     const badge = r.is_own ? `<span class="badge b-own">Your shop</span>`
       : `<span class="badge b-${r.status}">${{ tracked: "Tracked", candidate: "Candidate", ignored: "Switched off" }[r.status]}</span>`;
     const tr = document.createElement("tr"); if (r.status === "ignored") tr.className = "ignored";
     tr.innerHTML = `
-      <td><label class="toggle" title="${r.is_own ? "Your shop is always tracked" : "Track this shop"}"><input type="checkbox" ${r.status === "tracked" ? "checked" : ""} ${r.is_own ? "disabled" : ""} aria-label="Track ${esc(name || "shop " + r.shop_id)}"><span></span></label></td>
-      <td>${shopCell}</td>
+      <td><div class="trackcell"><label class="toggle" title="${r.is_own ? "Your shop is always tracked" : "Track this shop"}"><input type="checkbox" ${r.status === "tracked" ? "checked" : ""} ${r.is_own ? "disabled" : ""} aria-label="Track ${esc(name || "shop " + r.shop_id)}"><span></span></label>${r.status === "candidate" ? `<button class="dismiss" title="Not interested: hide this candidate">✕</button>` : ""}</div></td>
+      <td>${shopCell}${sampleLink}</td>
       <td>${badge}</td>
       <td class="n">${num(r.sales_30d)}${r.sales_days != null && r.sales_days < 7 ? `<span class="sub">${r.sales_days}d of data</span>` : ""}</td>
       <td class="n">${num(r.lifetime_sales)}</td>
@@ -280,16 +287,19 @@ function renderShops() {
       <td class="n">${num(r.keywords)}${r.best_rank ? `<span class="sub">best #${r.best_rank}</span>` : ""}</td>
       <td class="num">${r.first_seen ? esc(r.first_seen) : "—"}</td>`;
     tr.querySelector("input").onchange = (e) => setTracked(r, e.target.checked, e.target);
+    const dz = tr.querySelector(".dismiss");
+    if (dz) dz.onclick = () => dismiss([r]);
     tb.appendChild(tr);
   }
   table.appendChild(tb);
+  updateBulk();
 }
 
 async function setTracked(r, on, input) {
   input.disabled = true;
   let res;
   if (r.status === "candidate") {
-    res = await sb.from("shops").insert({ shop_id: r.shop_id, shop_name: "shop_" + r.shop_id, tracked: true, source: "dashboard" });
+    res = await sb.from("shops").insert({ shop_id: r.shop_id, shop_name: shopName(r) || "shop_" + r.shop_id, tracked: true, source: "dashboard" });
   } else {
     res = await sb.from("shops").update({ tracked: on }).eq("shop_id", r.shop_id);
   }
@@ -297,10 +307,40 @@ async function setTracked(r, on, input) {
   if (res.error) { input.checked = !on; toast("Couldn't save: " + res.error.message); return; }
   r.status = on ? "tracked" : "ignored";
   if (!r.source) { r.source = "dashboard"; r.first_seen = new Date().toISOString().slice(0, 10); }
-  toast(on ? "Tracking from tomorrow's run" : "Switched off. Excluded from tomorrow's run and product ideas");
+  toast(on ? "Tracking from tomorrow's run" : "Switched off. It's now under Switched off if you want to undo");
   renderShops();
 }
 $("shopSearch").oninput = renderShops;
+
+/* dismiss candidates: saved as switched-off shops, so they're never tracked or suggested again */
+async function dismiss(list) {
+  const rows = list.map((r) => ({ shop_id: r.shop_id, shop_name: shopName(r) || "shop_" + r.shop_id, tracked: false, source: "dashboard" }));
+  for (let i = 0; i < rows.length; i += 200) {
+    const { error } = await sb.from("shops").insert(rows.slice(i, i + 200));
+    if (error) { toast("Couldn't save: " + error.message); return; }
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  list.forEach((r) => { r.status = "ignored"; r.source = "dashboard"; r.first_seen = today; });
+  toast(list.length === 1 ? "Dismissed. Find it under Switched off to undo" : `Dismissed ${list.length} candidates`);
+  renderShops();
+}
+const weakCandidates = () => state.shops.filter((r) => r.status === "candidate" && (r.yes_listings || 0) <= 1);
+function updateBulk() {
+  const b = $("bulkDismiss"), n = weakCandidates().length;
+  b.classList.toggle("hidden", state.shopFilter !== "candidate" || n === 0);
+  if (!b.classList.contains("armed")) b.textContent = `Dismiss ${n} weak candidates (0–1 fitting listings)`;
+}
+$("bulkDismiss").onclick = async () => {
+  const b = $("bulkDismiss"), list = weakCandidates();
+  if (!b.classList.contains("armed")) {
+    b.classList.add("armed"); b.textContent = `Click again to dismiss ${list.length}`;
+    setTimeout(() => { b.classList.remove("armed"); updateBulk(); }, 4000);
+    return;
+  }
+  b.classList.remove("armed"); b.disabled = true; b.textContent = "Dismissing…";
+  await dismiss(list);
+  b.disabled = false; updateBulk();
+};
 
 /* ---------- product ideas ---------- */
 function renderIdeas() {
