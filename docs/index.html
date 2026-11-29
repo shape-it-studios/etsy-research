@@ -3,7 +3,7 @@
 <title>SIS Template Builder</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alfa+Slab+One&family=Anton&family=Bowlby+One&family=Abril+Fatface&family=Rye&family=Lobster&family=Pacifico&family=Mountains+of+Christmas:wght@700&family=Creepster&display=swap">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.0/dist/umd/supabase.js"></script>
@@ -72,6 +72,9 @@ input:focus-visible, button:focus-visible, select:focus-visible, textarea:focus-
 .drop.over { border-color: var(--accent); color: var(--accent); }
 .drop strong { color: var(--ink); }
 .designs { display: grid; gap: 6px; }
+.textbox { margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: grid; gap: 10px; background: var(--bg); }
+.textbox canvas { width: 100%; height: auto; background: #fff; border: 1px solid var(--line); border-radius: 6px; }
+.textbox input[type=range] { width: 100%; accent-color: var(--accent); }
 .drow { display: grid; grid-template-columns: 44px minmax(0, 1fr) 30px 30px; gap: 6px; align-items: center; }
 .drow img { width: 44px; height: 44px; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 5px; }
 .ibtn { height: 30px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: 6px; cursor: pointer; font-size: 15px; line-height: 1; }
@@ -186,6 +189,19 @@ details[open] summary { margin-bottom: 12px; }
         <div class="designs" id="designs"></div>
         <div class="drop" id="drop" tabindex="0" role="button" aria-label="Add artwork" style="margin-top:6px"><strong>Add artwork</strong> · drop, paste or click<br><small>Solid black shape, exported upright. Add several for a set or bundle.</small></div>
         <input type="file" id="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+        <button class="linkbtn" id="textOpen" type="button" style="margin-top:8px">+ Add text (lettering like "Merry Christmas")</button>
+        <div class="textbox" id="textBox" hidden>
+          <div><label class="label" for="txtIn">Text · one line per row</label><textarea id="txtIn" rows="2" placeholder="Merry"></textarea></div>
+          <div><label class="label" for="txtFont">Font</label><select id="txtFont"><option value="Alfa Slab One|400">Slab · Alfa Slab One</option><option value="Anton|400">Tall & bold · Anton</option><option value="Bowlby One|400">Heavy · Bowlby One</option><option value="Abril Fatface|400">Classic serif · Abril Fatface</option><option value="Rye|400">Western · Rye</option><option value="Lobster|400">Script (joined) · Lobster</option><option value="Pacifico|400">Brush script (joined) · Pacifico</option><option value="Mountains of Christmas|700">Christmas · Mountains of Christmas</option><option value="Creepster|400">Halloween · Creepster</option><option value="SISFredoka|600">Rounded (Shape It) · Fredoka</option></select></div>
+          <div class="row2">
+            <div><label class="label" for="txtSpace">Letter spacing</label><input type="range" id="txtSpace" min="-25" max="40" value="-4" step="1" aria-label="Letter spacing"></div>
+            <div><label class="label" for="txtCut">Cut as</label><select id="txtCut"><option value="one">One piece</option><option value="word">Each word</option><option value="letter">Each letter</option></select></div>
+          </div>
+          <label class="check"><input type="checkbox" id="txtBar"> <span>Join with a bar along the bottom</span></label>
+          <canvas id="txtPrev" width="600" height="200" aria-label="Text preview"></canvas>
+          <div class="hint" id="txtInfo" style="margin:0"></div>
+          <div style="display:flex;gap:8px"><button class="btn" id="txtAdd" type="button">Add text</button><button class="btn ghost" id="txtCancel" type="button">Cancel</button></div>
+        </div>
       </div>
       <div>
         <label class="label" for="name">Product name</label>
@@ -740,8 +756,10 @@ function designUpright(d, vFt) {
   if (uprightCache.has(key)) return uprightCache.get(key);
   let m = rotN(getMask(d.img), d.rot);
   const dim = mm => by === 'width' ? mm.w : mm.h;
-  let ppi = dim(m) / (vFt * 12), stats = { specks: 0, gaps: 0 };
-  if (clean) { const r = cleanMask(m, ppi); m = r.m; stats = r.stats; ppi = dim(m) / (vFt * 12); }
+  // a piece of a text design is sized as a share of the whole text, so every letter comes out the same scale
+  const share = d.frac ? (by === 'width') !== (d.rot % 2 === 1) ? d.frac.w : d.frac.h : 1;
+  let ppi = dim(m) / share / (vFt * 12), stats = { specks: 0, gaps: 0 };
+  if (clean) { const r = cleanMask(m, ppi); m = r.m; stats = r.stats; ppi = dim(m) / share / (vFt * 12); }
   const u = { key, m, ppi, stats, wIn: m.w / ppi, hIn: m.h / ppi, design: d, v: vFt };
   if (uprightCache.size > 60) uprightCache.clear();
   uprightCache.set(key, u);
@@ -1917,6 +1935,101 @@ function readImage(f) {
   });
 }
 const nameFromFile = f => { const b = f.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').replace(/\b(png|jpe?g|template|stencil|image|copy)\b/gi, '').replace(/\s+/g, ' ').trim(); return b ? b.replace(/\b\w/g, c => c.toUpperCase()) : 'Design'; };
+/* ---- text designs ---- */
+const TXT_PX = 400;   // render size; masks are resolution independent
+function txtOpts() {
+  const [family, weight] = $('txtFont').value.split('|');
+  return { text: $('txtIn').value.replace(/\r/g, '').split('\n').map(s => s.trim()).filter(Boolean), family, weight, space: (+$('txtSpace').value) / 100, cut: $('txtCut').value, bar: $('txtBar').checked && $('txtCut').value === 'one' };
+}
+// draws text (or one word / letter of it) black on white at its place in the whole layout; returns the canvas and the layout
+function txtLayout(o) {
+  const g = document.createElement('canvas').getContext('2d'), font = `${o.weight} ${TXT_PX}px "${o.family}"`;
+  g.font = font;
+  const lineH = TXT_PX * 1.15, pad = TXT_PX * 0.4, chars = [];
+  const widths = o.text.map(line => [...line].reduce((w, ch, i) => w + g.measureText(ch).width + (i ? o.space * TXT_PX : 0), 0));
+  const W = Math.ceil(Math.max(...widths) + pad * 2), H = Math.ceil(lineH * o.text.length + pad * 2);
+  o.text.forEach((line, li) => {
+    let x = pad + (Math.max(...widths) - widths[li]) / 2, word = 0;
+    [...line].forEach((ch, i) => {
+      if (i) x += o.space * TXT_PX;
+      if (ch === ' ') word++;
+      else chars.push({ ch, x, y: pad + lineH * li + TXT_PX * 0.95, line: li, word: `${li}.${word}` });
+      x += g.measureText(ch).width;
+    });
+  });
+  return { font, W, H, chars, lineH, pad };
+}
+function txtDraw(L, o, only) {
+  const cv = document.createElement('canvas'); cv.width = L.W; cv.height = L.H;
+  const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, L.W, L.H); g.fillStyle = '#000'; g.font = L.font; g.textBaseline = 'alphabetic';
+  for (const c of L.chars) if (!only || only(c)) g.fillText(c.ch, c.x, c.y);
+  if (o.bar && !only) {
+    // a bar along each line's baseline ties the letters together
+    o.text.forEach((line, li) => { const cs = L.chars.filter(c => c.line === li); if (!cs.length) return;
+      const x0 = cs[0].x, last = cs[cs.length - 1], x1 = last.x + g.measureText(last.ch).width, y = cs[0].y;
+      g.fillRect(x0, y - TXT_PX * 0.02, x1 - x0, TXT_PX * 0.14); });
+  }
+  return cv;
+}
+// trimmed size of the black area in a canvas
+function inkBox(cv) {
+  const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data; let x0 = cv.width, y0 = cv.height, x1 = -1, y1 = -1;
+  for (let y = 0; y < cv.height; y += 2) for (let x = 0; x < cv.width; x += 2) if (d[(y * cv.width + x) * 4] < 128) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  return x1 < 0 ? null : { w: x1 - x0 + 2, h: y1 - y0 + 2 };
+}
+// the pieces to make: [{name, canvas, frac}]
+function txtPieces(o) {
+  const L = txtLayout(o), whole = txtDraw(L, o), wb = inkBox(whole);
+  if (!wb) return [];
+  if (o.cut === 'one') return [{ name: o.text.join(' '), cv: whole, frac: null }];
+  const groups = o.cut === 'word' ? [...new Set(L.chars.map(c => c.word))].map(k => ({ name: L.chars.filter(c => c.word === k).map(c => c.ch).join(''), only: c => c.word === k }))
+    : L.chars.map((c0, i) => ({ name: c0.ch, only: c => c === c0 }));
+  return groups.map(gp => { const cv = txtDraw(L, o, gp.only), b = inkBox(cv); return b && { name: gp.name, cv, frac: { w: b.w / wb.w, h: b.h / wb.h } }; }).filter(Boolean);
+}
+let txtTimer = 0;
+async function txtPreview() {
+  const o = txtOpts(), cv = $('txtPrev'), g = cv.getContext('2d');
+  $('txtBar').disabled = o.cut !== 'one';
+  if (!o.text.length) { g.clearRect(0, 0, cv.width, cv.height); $('txtInfo').textContent = 'Type some text.'; return; }
+  try { await document.fonts.load(`${o.weight} 80px "${o.family}"`, o.text.join('')); } catch (e) {}
+  const L = txtLayout(o), whole = txtDraw(L, o);
+  cv.height = Math.round(cv.width * Math.min(0.9, L.H / L.W));
+  g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+  const k = Math.min(cv.width / L.W, cv.height / L.H); g.drawImage(whole, (cv.width - L.W * k) / 2, (cv.height - L.H * k) / 2, L.W * k, L.H * k);
+  // how many separate shapes it would cut into as one piece
+  const n = o.cut === 'one' ? (() => { const img = whole.getContext('2d').getImageData(0, 0, L.W, L.H).data, s = 4, w = Math.ceil(L.W / s), h = Math.ceil(L.H / s), d = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) d[y * w + x] = img[((y * s) * L.W + x * s) * 4] < 128 ? 1 : 0;
+    return components(d, w, h, 1).comps.filter(c => c.area > 20).length; })() : txtPieces(o).length;
+  $('txtInfo').textContent = o.cut === 'one'
+    ? (n <= 1 ? 'Cuts as one piece.' : `As drawn this is ${n} separate shapes. Tighten the letter spacing until they touch, or add the bar, to cut it as one piece.`)
+    : `${n} separate pieces, all at the same scale. The size you set is the height of the whole text.`;
+}
+const queueTxt = () => { clearTimeout(txtTimer); txtTimer = setTimeout(txtPreview, 120); };
+async function addText() {
+  const o = txtOpts(); if (!o.text.length) return;
+  try { await document.fonts.load(`${o.weight} 80px "${o.family}"`, o.text.join('')); } catch (e) {}
+  const pieces = txtPieces(o); if (!pieces.length) return;
+  const made = await Promise.all(pieces.map(pc => new Promise(res => {
+    const url = pc.cv.toDataURL('image/png'), img = new Image();
+    img.onload = () => res({ id: nextId++, name: pc.name, img, url, rot: 0, frac: pc.frac, text: true });
+    img.src = url;
+  })));
+  const fresh = isSample || !designs.length;
+  if (fresh) { if (isSample) setSizeBy('height'); designs = []; sheets = []; isSample = false; $('sampleTag').hidden = true; nameTouched = !!prefill && $('name').value === prefill.name; }
+  designs.push(...made);
+  // the text's pieces share a sheet, 2ft tall to start; resize or spread them over sheets from there
+  sheets.push({ id: nextId++, lines: made.map(d => ({ did: d.id, v: 2, copies: 1 })) });
+  if (fresh && !nameTouched) $('name').value = o.text.join(' ');
+  selSheet = sheets.length - 1; $('textBox').hidden = true;
+  productChanged();
+}
+$('textOpen').addEventListener('click', () => { $('textBox').hidden = !$('textBox').hidden; if (!$('textBox').hidden) { $('txtIn').focus(); txtPreview(); } });
+$('txtCancel').addEventListener('click', () => { $('textBox').hidden = true; });
+$('txtAdd').addEventListener('click', addText);
+for (const id of ['txtIn', 'txtSpace']) $(id).addEventListener('input', queueTxt);
+for (const id of ['txtFont', 'txtCut', 'txtBar']) $(id).addEventListener('change', queueTxt);
+document.fonts && document.fonts.addEventListener && document.fonts.addEventListener('loadingdone', () => { if (!$('textBox').hidden) queueTxt(); });
+
 async function addFiles(list) {
   const files = [...list].filter(f => f.type.startsWith('image/'));
   if (!files.length) return;
