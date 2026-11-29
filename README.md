@@ -56,9 +56,19 @@ select * from listing_class where fit = 'maybe';   -- review these to tune the f
 - Review weights are at the top of `listing_scores` in `scores.sql`. They only change how a shop's real sales are divided between its listings, never the totals.
 - To re-classify everything after changing the fit definition: `truncate listing_class;`
 
-## Dashboard
+## The site
 
-`docs/index.html` is a single-page dashboard served by GitHub Pages:
+GitHub Pages serves one site with a single sign-in (the same Supabase login works on every page):
+
+- `docs/index.html`: the **Template Builder** (silhouette in; printable template, guide, listing images, listing text and an Etsy draft out). It is a generated build: the source lives outside this repo, so edit it through Claude rather than by hand.
+- `docs/research/index.html`: the **research dashboard** below. Each product idea has a **Make this** button that opens the builder with that subject and occasion filled in.
+- `docs/builder/` only redirects old links to the builder.
+
+Edge functions the builder uses (deployed in Supabase): `etsy-oauth` (one-time shop login), `etsy-post` (creates draft listings and uploads photos/files), `claude-write` (the Write with Claude buttons; needs the `ANTHROPIC_API_KEY` secret).
+
+## Research dashboard
+
+`docs/research/index.html`:
 
 - **Competitors**: every shop the searches have found, with sales, fitting listings, main subjects and search presence. A switch per shop turns tracking on or off (applies from the next morning's run). Candidates are shops seen in searches but not tracked yet.
 - **Product ideas**: `concept_scores`, sortable and filterable by theme.
@@ -67,7 +77,7 @@ Setup:
 1. In Supabase's SQL editor, re-run `scores.sql`, then run `dashboard.sql`, then add your emails:
    `insert into allowed_users (email) values ('you@example.com');`
 2. Authentication > Users > Add user > Create new user (tick auto-confirm) for each person. Then turn off public sign-ups under Authentication > Sign In / Providers.
-3. The project URL and publishable key are set near the top of `docs/index.html`. The publishable key is safe to publish: without an approved sign-in the database returns nothing.
+3. The project URL and publishable key are set near the top of `docs/research/index.html` (and in the builder). The publishable key is safe to publish: without an approved sign-in the database returns nothing.
 4. GitHub Pages: Settings > Pages > Deploy from a branch > `main` / `/docs`. (Pages needs a public repo on the free plan, or GitHub Pro for a private one.)
 
 ### Example listings with photos
