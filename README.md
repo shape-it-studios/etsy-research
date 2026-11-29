@@ -55,3 +55,27 @@ select * from listing_class where fit = 'maybe';   -- review these to tune the f
 - Keywords, seed shops, auto-tracking limits and the fit definition are in `config.json`.
 - Review weights are at the top of `listing_scores` in `scores.sql`. They only change how a shop's real sales are divided between its listings, never the totals.
 - To re-classify everything after changing the fit definition: `truncate listing_class;`
+
+## Dashboard
+
+`docs/index.html` is a single-page dashboard served by GitHub Pages:
+
+- **Competitors**: every shop the searches have found, with sales, fitting listings, main subjects and search presence. A switch per shop turns tracking on or off (applies from the next morning's run). Candidates are shops seen in searches but not tracked yet.
+- **Product ideas**: `concept_scores`, sortable and filterable by theme.
+
+Setup:
+1. In Supabase's SQL editor, re-run `scores.sql`, then run `dashboard.sql`, then add your emails:
+   `insert into allowed_users (email) values ('you@example.com');`
+2. Authentication > Users > Add user > Create new user (tick auto-confirm) for each person. Then turn off public sign-ups under Authentication > Sign In / Providers.
+3. The project URL and publishable key are set near the top of `docs/index.html`. The publishable key is safe to publish: without an approved sign-in the database returns nothing.
+4. GitHub Pages: Settings > Pages > Deploy from a branch > `main` / `/docs`. (Pages needs a public repo on the free plan, or GitHub Pro for a private one.)
+
+### Example listings with photos
+
+Click a product idea to see its best-selling example listings. Photos and titles are fetched live from Etsy through a Supabase Edge Function (never stored):
+
+1. Run the `idea_examples` section of `dashboard.sql`.
+2. Supabase > Edge Functions > Deploy a new function > Via Editor. Name it `etsy-listings`, paste `supabase/functions/etsy-listings/index.ts`, deploy.
+3. Edge Functions > Secrets: add `ETSY_KEYSTRING` and `ETSY_SHARED_SECRET`.
+
+Without the function, the cards still show shop, price and sales, and link to Etsy.

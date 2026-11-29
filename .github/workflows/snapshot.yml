@@ -2,7 +2,7 @@ name: Etsy daily snapshot
 on:
   schedule:
     - cron: "17 11 * * *"   # ~5:17am Central
-  workflow_dispatch: {}
+  workflow_dispatch: {}      # lets you run it by hand from the Actions tab
 jobs:
   snapshot:
     runs-on: ubuntu-latest
