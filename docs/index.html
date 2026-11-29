@@ -173,6 +173,7 @@ details[open] summary { margin-bottom: 12px; }
       <button class="tab" data-tab="listing" type="button"><span class="dot"></span>Listing</button>
     </div>
     <div class="go">
+      <label class="check" id="driveBox" hidden title="Saves the templates, guides, images, listing text and artwork to New Templates / theme / template name in Google Drive"><input type="checkbox" id="driveToo" checked> <span>Save to Drive</span></label>
       <label class="check" id="eachBox" hidden title="Also makes listing images and text for each sheet, so each can be listed on its own as well as in the bundle"><input type="checkbox" id="eachToo"> <span>Also list each on its own</span></label>
       <div class="status" id="astatus" role="status">Mark each tab "Looks good" to enable.</div>
       <button class="btn" id="allGo" type="button" disabled>Create full set (.zip)</button>
@@ -2494,15 +2495,46 @@ $('allGo').addEventListener('click', async () => {
     await renderListing(); imagesStale = false;
     for (const sh of shots) zip.folder('Listing images').file(`${sh.key} ${name} - ${sh.label}.jpg`, await new Promise(r => sh.cv.toBlob(r, 'image/jpeg', 0.9)));
     refreshText(); zip.file(`SIS ${name} - Listing Text.txt`, listingTxt());
+    await addArtwork(zip);
     if (sheets.length > 1 && $('eachToo').checked) await individualListings(zip, st);
     st('Packing…');
     const blob = await zip.generateAsync({ type: 'blob' });
     window.__lastAll = blob;
+    const saved = await saveFile(blob, `SIS ${name} - Full Set.zip`);
+    const drv = await driveCopy(zip, name, st);
     delete btn.dataset.busy;
-    st(`${(blob.size / 1024 / 1024).toFixed(1)} MB · ` + await saveFile(blob, `SIS ${name} - Full Set.zip`));
+    st(`${(blob.size / 1024 / 1024).toFixed(1)} MB · ${saved}${drv ? ' · ' + drv : ''}`);
   } catch (e) { delete btn.dataset.busy; st('Could not create the set: ' + e.message); }
   btn.disabled = false;
 });
+// the original artwork, so the source files are kept with everything else
+async function addArtwork(zip) {
+  const used = new Set();
+  for (const d of designs) {
+    let nm = (d.name || 'Design').replace(/[\\/:*?"<>|]/g, '-'), k = 2; while (used.has(nm)) nm = `${d.name} ${k++}`; used.add(nm);
+    const blob = await (await fetch(d.url)).blob();
+    zip.folder('Artwork').file(`${nm}.${blob.type.includes('jpeg') ? 'jpg' : blob.type.includes('webp') ? 'webp' : 'png'}`, blob);
+  }
+}
+// hosted only: copy every file in the set to Google Drive (New Templates / <theme> / <template name> / ...), replacing older copies
+const DRIVE_THEME = { christmas: 'Christmas', halloween: 'Halloween', fall: 'Fall & Thanksgiving', sports: 'Sports & Team Logos', everyday: 'Everyday', letters: 'Letters & Numbers', animals: 'Animals', dinosaurs: 'Dinosaurs' };
+async function driveCopy(zip, name, st) {
+  if (!HOSTED || !sb || !$('driveToo').checked) return '';
+  const list = []; zip.forEach((path, f) => { if (!f.dir) list.push([path, f]); });
+  const safe = name.replace(/[\\/]/g, '-'), themeDir = DRIVE_THEME[$('theme').value] || 'Everyday';
+  let n = 0;
+  try {
+    for (const [path, f] of list) {
+      st(`Saving to Drive ${++n} of ${list.length}…`);
+      const parts = path.split('/'), file = parts.pop(), ext = file.split('.').pop().toLowerCase();
+      const type = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', txt: 'text/plain', zip: 'application/zip' }[ext] || 'application/octet-stream';
+      const fd = new FormData(); fd.set('path', [themeDir, safe, ...parts].join('/')); fd.set('file', new File([await f.async('blob')], file, { type }));
+      const { error } = await sb.functions.invoke('drive-save', { body: fd });
+      if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch (e) {} throw new Error(msg); }
+    }
+    return `copied to Drive (New Templates / ${themeDir} / ${safe})`;
+  } catch (e) { return `Drive copy stopped after ${n - 1} of ${list.length}: ${e.message}`; }
+}
 // each sheet as its own product: images and listing text, built by briefly treating that sheet as the whole product
 // runs fn once per sheet with that sheet treated as the whole product (images, listing text), then restores everything
 async function eachOwnListing(fn, st) {
@@ -2592,8 +2624,24 @@ $('etsyGo').addEventListener('click', async () => {
         made.push(await postDraft({ title: o.title, tags: o.tags, desc: o.desc, shots: o.shots, files: await etsyFiles([p], o.label) }, st));
       }, st);
     }
+    let drv = '';
+    if ($('driveToo').checked) {
+      // the same files the zip would hold, kept in Drive since nothing is downloaded
+      const z = new JSZip();
+      for (const p of perSheet) {
+        const dir = sheets.length > 1 ? z.folder(sheetLabel(p.sheet)) : z;
+        for (const f of p.files) dir.file(f.name, f.blob);
+        const lc = document.createElement('canvas'); drawLayout(lc, computeSheet(p.sheet), { pad: 40, maxW: 2000, maxH: 2600 });
+        dir.file(`SIS ${sheetLabel(p.sheet)} - Layout.png`, await new Promise(r => lc.toBlob(r, 'image/png')));
+      }
+      for (const sh of shots) z.folder('Listing images').file(`${sh.key} ${name} - ${sh.label}.jpg`, await jpeg(sh.cv));
+      z.file(`SIS ${name} - Listing Text.txt`, listingTxt());
+      await addArtwork(z);
+      drv = await driveCopy(z, name, st);
+    }
     const box = $('astatus'); box.textContent = `${made.length} draft${made.length > 1 ? 's' : ''} created on Etsy: `;
     made.forEach((l, i) => { const a = document.createElement('a'); a.href = l.url; a.target = '_blank'; a.rel = 'noopener'; a.textContent = made.length > 1 ? `#${i + 1}` : 'open the draft'; box.append(a, ' '); });
+    if (drv) box.append(` · ${drv}`);
   } catch (e) {
     st(`Etsy: ${e.message}${made.length ? ` (${made.length} draft${made.length > 1 ? 's were' : ' was'} already created; check Drafts on Etsy)` : ''}`);
   }
@@ -2673,7 +2721,9 @@ $('addSheet').addEventListener('click', () => {
 
 /* =================== START: the Santa Sleigh example =================== */
 if (HOSTED) {
-  $('etsyGo').hidden = false; $('siteNav').hidden = false;
+  $('etsyGo').hidden = false; $('siteNav').hidden = false; $('driveBox').hidden = false;
+  try { $('driveToo').checked = localStorage.getItem('sis.drive') !== '0'; } catch (e) {}
+  $('driveToo').addEventListener('change', () => { try { localStorage.setItem('sis.drive', $('driveToo').checked ? '1' : '0'); } catch (e) {} });
   $('signOut').addEventListener('click', async () => { await sb.auth.signOut(); location.reload(); });
   const gate = async () => {
     const { data } = sb ? await sb.auth.getSession() : { data: {} };
