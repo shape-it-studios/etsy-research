@@ -50,8 +50,15 @@ class Etsy:
         if self.calls >= self.budget:
             raise BudgetExceeded(f"stopped at {self.calls} calls (max_calls_per_run)")
         for attempt in range(6):
-            r = self.s.get(BASE + path, params=params, timeout=30)
             self.calls += 1
+            try:
+                r = self.s.get(BASE + path, params=params, timeout=60)
+            except (requests.Timeout, requests.ConnectionError) as e:
+                if attempt == 5:
+                    raise
+                print(f"  .. Etsy slow/unreachable ({type(e).__name__}), retrying")
+                time.sleep(2 ** attempt)
+                continue
             if r.status_code == 429 or r.status_code >= 500:
                 time.sleep(2 ** attempt)
                 continue
@@ -276,10 +283,28 @@ def auto_track(conn, etsy):
     if room <= 0:
         return
     cands = conn.execute(
-        "select shop_id from candidate_shops where fit_listings >= %s limit %s",
+        """select h.shop_id
+           from search_hits h
+           join listing_class c on c.listing_id = h.listing_id and c.fit = 'yes'
+                               and not coalesce(c.licensed_ip, false)
+           left join shops s on s.shop_id = h.shop_id
+           where h.snap_date >= current_date - 7 and s.shop_id is null
+           group by h.shop_id
+           having count(distinct h.listing_id) >= %s
+           order by count(distinct h.listing_id) desc
+           limit %s""",
         (a["min_fit_listings"], room)).fetchall()
     for (sid,) in cands:
-        s = etsy.get(f"/shops/{sid}")
+        try:
+            s = etsy.get(f"/shops/{sid}")
+        except requests.RequestException as e:
+            print(f"!! could not look up shop {sid}: {e}")
+            continue
+        if s and (s.get("listing_active_count") or 0) > a.get("max_shop_listings", 10**9):
+            print(f"  skipped {s['shop_name']} ({s['listing_active_count']} listings, too broad)")
+            conn.execute("insert into shops (shop_id, shop_name, source, tracked) values (%s,%s,'discovered',false) "
+                         "on conflict do nothing", (sid, s["shop_name"]))
+            continue
         if s:
             conn.execute("insert into shops (shop_id, shop_name, source) values (%s,%s,'discovered') "
                          "on conflict do nothing", (sid, s["shop_name"]))
@@ -311,7 +336,7 @@ def run(etsy):
         for (sid,) in conn.execute("select shop_id from shops where tracked order by shop_id").fetchall():
             try:
                 snapshot_shop(conn, etsy, sid)
-            except requests.HTTPError as e:
+            except requests.RequestException as e:
                 conn.rollback()
                 print(f"!! shop {sid} failed: {e}")
 
