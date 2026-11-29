@@ -173,7 +173,7 @@ details[open] summary { margin-bottom: 12px; }
       <button class="tab" data-tab="listing" type="button"><span class="dot"></span>Listing</button>
     </div>
     <div class="go">
-      <label class="check" id="driveBox" hidden title="Saves the templates, guides, images, listing text and artwork to New Templates / theme / template name in Google Drive"><input type="checkbox" id="driveToo" checked> <span>Save to Drive</span></label>
+      <label class="check" id="driveBox" hidden title="Saves the templates, guides, images, listing text and artwork to New Templates / theme / template name in Google Drive instead of downloading a zip"><input type="checkbox" id="driveToo" checked> <span>Save to Drive</span></label>
       <label class="check" id="eachBox" hidden title="Also makes listing images and text for each sheet, so each can be listed on its own as well as in the bundle"><input type="checkbox" id="eachToo"> <span>Also list each on its own</span></label>
       <div class="status" id="astatus" role="status">Mark each tab "Looks good" to enable.</div>
       <button class="btn" id="allGo" type="button" disabled>Create full set (.zip)</button>
@@ -2497,13 +2497,18 @@ $('allGo').addEventListener('click', async () => {
     refreshText(); zip.file(`SIS ${name} - Listing Text.txt`, listingTxt());
     await addArtwork(zip);
     if (sheets.length > 1 && $('eachToo').checked) await individualListings(zip, st);
-    st('Packing…');
-    const blob = await zip.generateAsync({ type: 'blob' });
-    window.__lastAll = blob;
-    const saved = await saveFile(blob, `SIS ${name} - Full Set.zip`);
-    const drv = await driveCopy(zip, name, st);
-    delete btn.dataset.busy;
-    st(`${(blob.size / 1024 / 1024).toFixed(1)} MB · ${saved}${drv ? ' · ' + drv : ''}`);
+    if (toDrive()) {
+      // saving to Drive replaces the download
+      const drv = await driveCopy(zip, name, st);
+      window.__lastAll = zip;
+      delete btn.dataset.busy; st(drv.charAt(0).toUpperCase() + drv.slice(1));
+    } else {
+      st('Packing…');
+      const blob = await zip.generateAsync({ type: 'blob' });
+      window.__lastAll = blob;
+      delete btn.dataset.busy;
+      st(`${(blob.size / 1024 / 1024).toFixed(1)} MB · ` + await saveFile(blob, `SIS ${name} - Full Set.zip`));
+    }
   } catch (e) { delete btn.dataset.busy; st('Could not create the set: ' + e.message); }
   btn.disabled = false;
 });
@@ -2518,8 +2523,10 @@ async function addArtwork(zip) {
 }
 // hosted only: copy every file in the set to Google Drive (New Templates / <theme> / <template name> / ...), replacing older copies
 const DRIVE_THEME = { christmas: 'Christmas', halloween: 'Halloween', fall: 'Fall & Thanksgiving', sports: 'Sports & Team Logos', everyday: 'Everyday', letters: 'Letters & Numbers', animals: 'Animals', dinosaurs: 'Dinosaurs' };
+const toDrive = () => HOSTED && !!sb && $('driveToo').checked;
+function goLabel() { $('allGo').textContent = toDrive() ? 'Save full set to Drive' : 'Create full set (.zip)'; }
 async function driveCopy(zip, name, st) {
-  if (!HOSTED || !sb || !$('driveToo').checked) return '';
+  if (!toDrive()) return '';
   const list = []; zip.forEach((path, f) => { if (!f.dir) list.push([path, f]); });
   const safe = name.replace(/[\\/]/g, '-'), themeDir = DRIVE_THEME[$('theme').value] || 'Everyday';
   let n = 0;
@@ -2723,7 +2730,8 @@ $('addSheet').addEventListener('click', () => {
 if (HOSTED) {
   $('etsyGo').hidden = false; $('siteNav').hidden = false; $('driveBox').hidden = false;
   try { $('driveToo').checked = localStorage.getItem('sis.drive') !== '0'; } catch (e) {}
-  $('driveToo').addEventListener('change', () => { try { localStorage.setItem('sis.drive', $('driveToo').checked ? '1' : '0'); } catch (e) {} });
+  $('driveToo').addEventListener('change', () => { goLabel(); try { localStorage.setItem('sis.drive', $('driveToo').checked ? '1' : '0'); } catch (e) {} });
+  goLabel();
   $('signOut').addEventListener('click', async () => { await sb.auth.signOut(); location.reload(); });
   const gate = async () => {
     const { data } = sb ? await sb.auth.getSession() : { data: {} };
