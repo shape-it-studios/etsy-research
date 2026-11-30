@@ -789,7 +789,7 @@ const productName = () => ($('name').value || 'Template').trim();
 // one design at one finished size, upright and cleaned (cached)
 const uprightCache = new Map();
 function designUpright(d, vFt) {
-  const clean = $('clean').checked, by = sizeBy(), key = `${d.id}|${d.rot}|${vFt}|${by}|${clean}`;
+  const clean = $('clean').checked, by = sizeBy(), key = `${d.id}.${d.ver || 0}|${d.rot}|${vFt}|${by}|${clean}`;
   if (uprightCache.has(key)) return uprightCache.get(key);
   let m = rotN(getMask(d.img), d.rot);
   const dim = mm => by === 'width' ? mm.w : mm.h;
@@ -2090,15 +2090,18 @@ async function txtPreview() {
     : `${n} separate pieces, all at the same scale. The size you set is the height of the whole text.`;
 }
 const queueTxt = () => { clearTimeout(txtTimer); txtTimer = setTimeout(txtPreview, 120); };
+let txtEditing = null;   // the text group being edited, or null when adding new text
 async function addText() {
   const o = txtOpts(); if (!o.text.length) return;
   try { await document.fonts.load(`${o.weight} 80px "${o.family}"`, o.text.join('')); } catch (e) {}
   const pieces = txtPieces(o); if (!pieces.length) return;
+  const group = txtEditing ?? nextId++, saved = JSON.parse(JSON.stringify(o));
   const made = await Promise.all(pieces.map(pc => new Promise(res => {
     const url = pc.cv.toDataURL('image/png'), img = new Image();
-    img.onload = () => res({ id: nextId++, name: pc.name, img, url, rot: 0, frac: pc.frac, text: true, cutout: !!pc.cutout, backing: !!pc.backing, backingPanel: !!pc.backingPanel, v: pc.v });
+    img.onload = () => res({ id: nextId++, name: pc.name, img, url, rot: 0, frac: pc.frac, text: true, cutout: !!pc.cutout, backing: !!pc.backing, backingPanel: !!pc.backingPanel, v: pc.v, txt: saved, tgroup: group });
     img.src = url;
   })));
+  if (txtEditing != null) { replaceTextGroup(txtEditing, made, o); return; }
   const fresh = isSample || !designs.length;
   if (fresh) { if (isSample) setSizeBy('height'); designs = []; sheets = []; isSample = false; $('sampleTag').hidden = true; nameTouched = !!prefill && $('name').value === prefill.name; }
   designs.push(...made);
@@ -2106,11 +2109,38 @@ async function addText() {
   sheets.push({ id: nextId++, lines: made.map(d => ({ did: d.id, v: d.v ? (sizeBy() === 'width' ? d.v.w : d.v.h) : 2, copies: 1 })) });
   if (fresh && !nameTouched) $('name').value = o.cut === 'sign' ? `${o.text.join(' ')} Sign` : o.text.join(' ');
   if (fresh) { $('lit').checked = false; $('lights').disabled = true; }   // lettering and signs are usually freestanding, unlit
-  selSheet = sheets.length - 1; $('textBox').hidden = true;
+  selSheet = sheets.length - 1; closeTextBox();
   productChanged();
 }
-$('textOpen').addEventListener('click', () => { $('textBox').hidden = !$('textBox').hidden; if (!$('textBox').hidden) { $('txtIn').focus(); txtPreview(); } });
-$('txtCancel').addEventListener('click', () => { $('textBox').hidden = true; });
+// edited text: same pieces are updated in place (names, sizes and sheets kept); a different number of pieces replaces them on the same sheets
+function replaceTextGroup(group, made, o) {
+  const old = designs.filter(d => d.tgroup === group);
+  const sameText = old[0] && JSON.stringify(old[0].txt.text) === JSON.stringify(o.text);
+  if (old.length === made.length) {
+    old.forEach((d, i) => { const n = made[i]; Object.assign(d, { img: n.img, url: n.url, frac: n.frac, cutout: n.cutout, backing: n.backing, txt: n.txt, ver: (d.ver || 0) + 1, _parts: null }); if (!sameText) d.name = n.name; });
+  } else {
+    const at = designs.indexOf(old[0]), ids = new Set(old.map(d => d.id));
+    designs = designs.filter(d => !ids.has(d.id)); designs.splice(Math.max(0, at), 0, ...made);
+    for (const s of sheets) {
+      const first = s.lines.findIndex(l => ids.has(l.did)); if (first < 0) continue;
+      const v = s.lines[first].v;
+      s.lines = s.lines.filter(l => !ids.has(l.did)); s.lines.splice(first, 0, ...made.map(d => ({ did: d.id, v, copies: 1 })));
+    }
+  }
+  closeTextBox(); productChanged();
+}
+function closeTextBox() { $('textBox').hidden = true; txtEditing = null; $('txtAdd').textContent = 'Add text'; $('txtCut').disabled = false; }
+function editText(d) {
+  const o = d.txt; if (!o) return;
+  txtEditing = d.tgroup;
+  $('txtIn').value = o.text.join('\n'); $('txtFont').value = `${o.family}|${o.weight}`; $('txtSpace').value = Math.round(o.space * 100);
+  $('txtCut').value = o.cut; $('txtBar').checked = !!o.bar;
+  if (o.sign) { $('sgW').value = o.sign.w; $('sgH').value = o.sign.h; $('sgDir').value = o.sign.dir; $('sgBorder').value = o.sign.border; $('sgBack').checked = !!o.sign.backing; }
+  $('txtAdd').textContent = 'Update text'; $('textBox').hidden = false;
+  $('textBox').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); $('txtSpace').focus(); txtPreview();
+}
+$('textOpen').addEventListener('click', () => { if (txtEditing != null) closeTextBox(); $('textBox').hidden = !$('textBox').hidden; if (!$('textBox').hidden) { $('txtIn').focus(); txtPreview(); } });
+$('txtCancel').addEventListener('click', closeTextBox);
 $('txtAdd').addEventListener('click', addText);
 for (const id of ['txtIn', 'txtSpace', 'sgW', 'sgH', 'sgBorder']) $(id).addEventListener('input', queueTxt);
 for (const id of ['txtFont', 'txtCut', 'txtBar', 'sgDir', 'sgBack']) $(id).addEventListener('change', queueTxt);
@@ -2226,7 +2256,7 @@ function renderDesigns() {
       if (designs.length === 1 && !nameTouched) $('name').value = nm.value;   // one design: it is the product
       renderSheetOptions(); later('name', productChanged, 400);
     });
-    const rot = document.createElement('button'); rot.type = 'button'; rot.className = 'ibtn'; rot.textContent = '↻'; rot.title = 'Rotate 90° (if it was exported sideways)';
+    let rot = document.createElement('button'); rot.type = 'button'; rot.className = 'ibtn'; rot.textContent = '↻'; rot.title = 'Rotate 90° (if it was exported sideways)';
     rot.addEventListener('click', () => { d.rot = (d.rot + 1) % 4; productChanged(); });
     const rm = document.createElement('button'); rm.type = 'button'; rm.className = 'ibtn'; rm.textContent = '×'; rm.title = 'Remove this design';
     rm.addEventListener('click', () => {
@@ -2236,6 +2266,11 @@ function renderDesigns() {
       selSheet = Math.min(selSheet, Math.max(0, sheets.length - 1));
       productChanged();
     });
+    if (d.txt) {
+      // text designs get an edit button in place of rotate: font, spacing and the rest can be changed after adding
+      rot.textContent = '✎'; rot.title = 'Edit the text, font or spacing';
+      rot = rot.cloneNode(true); rot.addEventListener('click', () => editText(d));
+    }
     row.append(im, nm, rot, rm); box.append(row);
     const n = partsOf(d).length;
     if (n > 1) {
