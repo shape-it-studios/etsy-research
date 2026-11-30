@@ -219,7 +219,7 @@ details[open] summary { margin-bottom: 12px; }
           <div><label class="label" for="txtIn">Text · one line per row</label><textarea id="txtIn" rows="2" placeholder="Merry"></textarea></div>
           <div><label class="label" for="txtFont">Font</label><select id="txtFont"><option value="Alfa Slab One|400">Slab · Alfa Slab One</option><option value="Anton|400">Tall & bold · Anton</option><option value="Bowlby One|400">Heavy · Bowlby One</option><option value="Abril Fatface|400">Classic serif · Abril Fatface</option><option value="Rye|400">Western · Rye</option><option value="Lobster|400">Script (joined) · Lobster</option><option value="Pacifico|400">Brush script (joined) · Pacifico</option><option value="Mountains of Christmas|700">Christmas · Mountains of Christmas</option><option value="Creepster|400">Halloween · Creepster</option><option value="SISFredoka|600">Rounded (Shape It) · Fredoka</option></select></div>
           <div class="row2">
-            <div><label class="label" for="txtSpace">Letter spacing</label><input type="range" id="txtSpace" min="-25" max="40" value="-4" step="1" aria-label="Letter spacing"></div>
+            <div><label class="label" for="txtSpaceN">Letter spacing</label><div style="display:grid;grid-template-columns:minmax(0,1fr) 64px;gap:6px;align-items:center"><input type="range" id="txtSpace" min="-40" max="40" value="-4" step="1" aria-label="Letter spacing slider"><input type="number" id="txtSpaceN" min="-60" max="80" step="1" value="-4" title="Letter spacing as a percent of the letter size: 0 is the font's normal spacing, negative pulls letters together"></div></div>
             <div><label class="label" for="txtCut">Cut as</label><select id="txtCut"><option value="one">One piece</option><option value="word">Each word</option><option value="letter">Each letter</option><option value="sign">Cut out of a board</option></select></div>
           </div>
           <div id="signOpts" hidden style="display:grid;gap:10px">
@@ -1983,7 +1983,7 @@ const nameFromFile = f => { const b = f.replace(/\.[^.]+$/, '').replace(/[_-]+/g
 const TXT_PX = 400;   // render size; masks are resolution independent
 function txtOpts() {
   const [family, weight] = $('txtFont').value.split('|');
-  return { text: $('txtIn').value.replace(/\r/g, '').split('\n').map(s => s.trim()).filter(Boolean), family, weight, space: (+$('txtSpace').value) / 100, cut: $('txtCut').value, bar: $('txtBar').checked && $('txtCut').value === 'one',
+  return { text: $('txtIn').value.replace(/\r/g, '').split('\n').map(s => s.trim()).filter(Boolean), family, weight, space: (+$('txtSpaceN').value || 0) / 100, cut: $('txtCut').value, bar: $('txtBar').checked && $('txtCut').value === 'one',
     sign: { w: Math.max(0.5, +$('sgW').value || 2), h: Math.max(0.5, +$('sgH').value || 6), dir: $('sgDir').value, border: Math.max(0.5, +$('sgBorder').value || 3), backing: $('sgBack').checked } };
 }
 // draws text (or one word / letter of it) black on white at its place in the whole layout; returns the canvas and the layout
@@ -2004,10 +2004,32 @@ function txtLayout(o) {
   });
   return { font, W, H, chars, lineH, pad };
 }
+// i and j are drawn without their dots: a dot is a fiddly loose piece nobody wants to cut
+const DOTTED = new Set(['i', 'j']), dotCache = new Map();
+function dotless(ch, font) {
+  const k = font + ch; if (dotCache.has(k)) return dotCache.get(k);
+  const pad = TXT_PX * 0.5, W = Math.ceil(TXT_PX * 1.6), H = Math.ceil(TXT_PX * 2);
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d'); g.font = font; g.fillStyle = '#000'; g.textBaseline = 'alphabetic'; g.fillText(ch, pad, pad + TXT_PX);
+  const id = g.getImageData(0, 0, W, H), px = id.data, d = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) d[i] = px[i * 4 + 3] > 110 ? 1 : 0;
+  const { lab, comps } = components(d, W, H, 1);
+  let keep = -1, best = -1; comps.forEach((c, i) => { if (c.area > best) { best = c.area; keep = i; } });
+  // everything that isn't the main stroke (the dot) is cleared; soft edge pixels next to the dot go too
+  for (let i = 0; i < W * H; i++) if (px[i * 4 + 3] && !(d[i] && lab[i] === keep)) {
+    let near = false; if (!d[i]) { const x = i % W; for (const j of [i - 1, i + 1, i - W, i + W, i - 2, i + 2, i - 2 * W, i + 2 * W]) if (j >= 0 && j < W * H && Math.abs((j % W) - x) <= 2 && d[j] && lab[j] === keep) { near = true; break; } }
+    if (!near) px[i * 4 + 3] = 0;
+  }
+  g.putImageData(id, 0, 0);
+  const r = { cv, ox: pad, oy: pad + TXT_PX }; dotCache.set(k, r); return r;
+}
 function txtDraw(L, o, only) {
   const cv = document.createElement('canvas'); cv.width = L.W; cv.height = L.H;
   const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, L.W, L.H); g.fillStyle = '#000'; g.font = L.font; g.textBaseline = 'alphabetic';
-  for (const c of L.chars) if (!only || only(c)) g.fillText(c.ch, c.x, c.y);
+  for (const c of L.chars) if (!only || only(c)) {
+    if (DOTTED.has(c.ch)) { const gl = dotless(c.ch, L.font); g.drawImage(gl.cv, c.x - gl.ox, c.y - gl.oy); }
+    else g.fillText(c.ch, c.x, c.y);
+  }
   if (o.bar && !only) {
     // a bar along each line's baseline ties the letters together
     o.text.forEach((line, li) => { const cs = L.chars.filter(c => c.line === li); if (!cs.length) return;
@@ -2066,7 +2088,7 @@ function txtPieces(o) {
 let txtTimer = 0;
 async function txtPreview() {
   const o = txtOpts(), cv = $('txtPrev'), g = cv.getContext('2d');
-  $('txtBar').disabled = o.cut !== 'one'; $('signOpts').hidden = o.cut !== 'sign'; $('txtSpace').disabled = o.cut === 'sign' && o.sign.dir === 'stack';
+  $('txtBar').disabled = o.cut !== 'one'; $('signOpts').hidden = o.cut !== 'sign'; $('txtSpace').disabled = $('txtSpaceN').disabled = o.cut === 'sign' && o.sign.dir === 'stack';
   if (!o.text.length) { g.clearRect(0, 0, cv.width, cv.height); $('txtInfo').textContent = 'Type some text.'; return; }
   try { await document.fonts.load(`${o.weight} 80px "${o.family}"`, o.text.join('')); } catch (e) {}
   if (o.cut === 'sign') {
@@ -2086,7 +2108,7 @@ async function txtPreview() {
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) d[y * w + x] = img[((y * s) * L.W + x * s) * 4] < 128 ? 1 : 0;
     return components(d, w, h, 1).comps.filter(c => c.area > 20).length; })() : txtPieces(o).length;
   $('txtInfo').textContent = o.cut === 'one'
-    ? (n <= 1 ? 'Cuts as one piece.' : `As drawn this is ${n} separate shapes. Tighten the letter spacing until they touch, or add the bar, to cut it as one piece.`)
+    ? (n <= 1 ? 'Cuts as one piece.' : n <= o.text.length && !o.bar ? `Each line cuts as one piece (${n} pieces).` : `As drawn this is ${n} separate shapes. Tighten the letter spacing until they touch, or add the bar, to cut it as one piece.`)
     : `${n} separate pieces, all at the same scale. The size you set is the height of the whole text.`;
 }
 const queueTxt = () => { clearTimeout(txtTimer); txtTimer = setTimeout(txtPreview, 120); };
@@ -2133,7 +2155,7 @@ function closeTextBox() { $('textBox').hidden = true; txtEditing = null; $('txtA
 function editText(d) {
   const o = d.txt; if (!o) return;
   txtEditing = d.tgroup;
-  $('txtIn').value = o.text.join('\n'); $('txtFont').value = `${o.family}|${o.weight}`; $('txtSpace').value = Math.round(o.space * 100);
+  $('txtIn').value = o.text.join('\n'); $('txtFont').value = `${o.family}|${o.weight}`; $('txtSpace').value = $('txtSpaceN').value = Math.round(o.space * 100);
   $('txtCut').value = o.cut; $('txtBar').checked = !!o.bar;
   if (o.sign) { $('sgW').value = o.sign.w; $('sgH').value = o.sign.h; $('sgDir').value = o.sign.dir; $('sgBorder').value = o.sign.border; $('sgBack').checked = !!o.sign.backing; }
   $('txtAdd').textContent = 'Update text'; $('textBox').hidden = false;
@@ -2142,7 +2164,10 @@ function editText(d) {
 $('textOpen').addEventListener('click', () => { if (txtEditing != null) closeTextBox(); $('textBox').hidden = !$('textBox').hidden; if (!$('textBox').hidden) { $('txtIn').focus(); txtPreview(); } });
 $('txtCancel').addEventListener('click', closeTextBox);
 $('txtAdd').addEventListener('click', addText);
-for (const id of ['txtIn', 'txtSpace', 'sgW', 'sgH', 'sgBorder']) $(id).addEventListener('input', queueTxt);
+for (const id of ['txtIn', 'sgW', 'sgH', 'sgBorder']) $(id).addEventListener('input', queueTxt);
+// the slider and the number box are the same setting; the number allows exact, repeatable values
+$('txtSpace').addEventListener('input', () => { $('txtSpaceN').value = $('txtSpace').value; queueTxt(); });
+$('txtSpaceN').addEventListener('input', () => { const v = +$('txtSpaceN').value; if (Number.isFinite(v)) { $('txtSpace').value = Math.max(-40, Math.min(40, v)); queueTxt(); } });
 for (const id of ['txtFont', 'txtCut', 'txtBar', 'sgDir', 'sgBack']) $(id).addEventListener('change', queueTxt);
 document.fonts && document.fonts.addEventListener && document.fonts.addEventListener('loadingdone', () => { if (!$('textBox').hidden) queueTxt(); });
 
