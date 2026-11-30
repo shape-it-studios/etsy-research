@@ -970,8 +970,9 @@ function computeSheet(sheet) {
 /* ---------- naming ---------- */
 function niceFt(inches) { const f = inches / 12; return ftNum(Math.abs(f - Math.round(f)) < 0.1 ? Math.round(f) : Math.round(f * 2) / 2); }
 function ftNum(x) { return Number.isInteger(x) ? String(x) : String(Math.round(x * 100) / 100); }
+// a size in feet as "4ft" / "4ft 6in", rounded to the nearest inch (3.99ft is 4ft, never "3ft 12in")
 function fmtNominal(ft) {
-  const whole = Math.floor(ft + 1e-6), inch = Math.round((ft - whole) * 12);
+  const total = Math.round(ft * 12), whole = Math.floor(total / 12), inch = total % 12;
   return inch ? `${whole}ft ${inch}in` : `${whole}ft`;
 }
 function itemName(it) { return designs.length > 1 ? it.design.name : productName(); }
@@ -1507,7 +1508,8 @@ async function renderHero(name, items) {
   const line2 = single ? (items[0].copies > 1 ? `${items[0].copies}-in-1 Stencil Template` : 'Stencil Template')
     : kind === 'sizes' ? `Templates in ${items.length} Sizes` : `Set of ${items.length} Templates`;
   g.font = `600 100px ${FONT}`;
-  const fW = niceFt(items[0].u.wIn), fH = niceFt(items[0].u.hIn), tallest = Math.max(...items.map(i => i.u.hIn));
+  // the dimension you sized by uses the size you entered, so every image says the same; the other is measured
+  const byW = sizeBy() === 'width', fW = byW ? niceFt(items[0].v * 12) : niceFt(items[0].u.wIn), fH = byW ? niceFt(items[0].u.hIn) : niceFt(items[0].v * 12), tallest = Math.max(...items.map(i => i.u.hIn));
   const sideTxt = single || !sizesDiffer ? `${single ? fH : niceFt(tallest)}ft` : '';
   const sideLab = sideTxt ? Math.max(g.measureText(sideTxt).width, g.measureText('Tall').width) : 0;
   const T = wrapFit(g, name, 130, 1500, 84, 2), tl = [...T.lines, line2], tlh = T.f * 1.15;
@@ -1749,7 +1751,7 @@ function listingTokens() {
   const lt = LTHEME[$('theme').value] || LTHEME.everyday, kind = productKind(), items = productItems(), name = productName();
   const Ms = sheets.map(s => computeSheet(s));
   const anyHalves = Ms.some(M => M.halves), lightColor = $('lights').value.trim() || theme().lights;
-  const it = items[0], W = niceFt(it.u.wIn), H = niceFt(it.u.hIn), M0 = Ms[0];
+  const it = items[0], byW = sizeBy() === 'width', W = byW ? niceFt(it.v * 12) : niceFt(it.u.wIn), H = byW ? niceFt(it.u.hIn) : niceFt(it.v * 12), M0 = Ms[0];
   const tags = items.map(i => ftTag(i)), list = (kind === 'sizes' ? tags : items.map(i => `${i.design.name} (${ftTag(i)})`)).join(', ').replace(/, ([^,]*)$/, ' and $1');
   const cnc = 'No expensive CNC equipment needed, just a jigsaw';
   const what = {
