@@ -2127,7 +2127,7 @@ async function addFiles(list) {
     if (isSample) setSizeBy('height');   // the example is sized by width; new artwork starts by height
     designs = []; sheets = []; isSample = false; $('sampleTag').hidden = true; nameTouched = !!prefill && $('name').value === prefill.name;
   }
-  const added = loaded.map(l => ({ id: nextId++, name: nameFromFile(l.name), img: l.img, url: l.url, rot: 0 }));
+  const added = loaded.map(l => ({ id: nextId++, name: nameFromFile(l.name), img: l.img, url: l.url, rot: 0, orig: { file: l.name, url: l.url } }));
   designs.push(...added);
   if (fresh) {
     // first upload: one file is a product on one sheet; several start as a set sharing one sheet
@@ -2169,7 +2169,7 @@ async function splitDesign(d) {
     for (let y = 0; y < pm.h; y++) for (let x = 0; x < pm.w; x++) if (pm.d[y * pm.w + x]) { const k = ((y + pad) * cv.width + x + pad) * 4; id.data[k] = id.data[k + 1] = id.data[k + 2] = 0; }
     g.putImageData(id, 0, 0);
     const url = cv.toDataURL('image/png'), img = new Image();
-    img.onload = () => { maskCache.set(img, pm); res({ id: nextId++, name: `${d.name} ${i + 1}`, img, url, rot: d.rot }); };
+    img.onload = () => { maskCache.set(img, pm); res({ id: nextId++, name: `${d.name} ${i + 1}`, img, url, rot: d.rot, orig: d.orig || { file: `${d.name}.png`, url: d.url } }); };
     img.src = url;
   })));
   const at = designs.indexOf(d);
@@ -2575,20 +2575,28 @@ $('allGo').addEventListener('click', async () => {
   btn.disabled = false;
 });
 // the original artwork, so the source files are kept with everything else
+// Artwork/: each design as used, plus the original upload of any design that was split into pieces
 async function addArtwork(zip) {
-  const used = new Set();
+  const used = new Set(), ext = b => b.type.includes('jpeg') ? 'jpg' : b.type.includes('webp') ? 'webp' : 'png';
+  const safe = s => (s || 'Design').replace(/[\\/:*?"<>|]/g, '-');
+  const uniq = base => { let nm = base, k = 2; while (used.has(nm.toLowerCase())) nm = `${base} ${k++}`; used.add(nm.toLowerCase()); return nm; };
+  const done = new Set();
   for (const d of designs) {
-    let nm = (d.name || 'Design').replace(/[\\/:*?"<>|]/g, '-'), k = 2; while (used.has(nm)) nm = `${d.name} ${k++}`; used.add(nm);
+    if (d.orig && d.orig.url !== d.url && !done.has(d.orig.url)) {
+      done.add(d.orig.url);
+      const b = await (await fetch(d.orig.url)).blob();
+      zip.folder('Artwork').file(`${uniq('Original - ' + safe(d.orig.file.replace(/\.[^.]+$/, '')))}.${ext(b)}`, b);
+    }
     const blob = await (await fetch(d.url)).blob();
-    zip.folder('Artwork').file(`${nm}.${blob.type.includes('jpeg') ? 'jpg' : blob.type.includes('webp') ? 'webp' : 'png'}`, blob);
+    zip.folder('Artwork').file(`${uniq(safe(d.name))}.${ext(blob)}`, blob);
   }
 }
 // hosted only: copy every file in the set to Google Drive (New Templates / <theme> / <template name> / ...), replacing older copies
 const DRIVE_THEME = { christmas: 'Christmas', halloween: 'Halloween', fall: 'Fall & Thanksgiving', sports: 'Sports & Team Logos', everyday: 'Everyday', letters: 'Letters & Numbers', animals: 'Animals', dinosaurs: 'Dinosaurs' };
 const toDrive = () => HOSTED && !!sb && $('driveToo').checked;
 function goLabel() { $('allGo').textContent = toDrive() ? 'Save full set to Drive' : 'Create full set (.zip)'; }
-async function driveCopy(zip, name, st) {
-  if (!toDrive()) return '';
+async function driveCopy(zip, name, st, force) {
+  if (!(force ? HOSTED && !!sb : toDrive())) return '';
   const list = []; zip.forEach((path, f) => { if (!f.dir) list.push([path, f]); });
   const safe = name.replace(/[\\/]/g, '-'), themeDir = DRIVE_THEME[$('theme').value] || 'Everyday';
   let n = 0;
@@ -2705,8 +2713,8 @@ $('etsyGo').addEventListener('click', async () => {
 });
 
 // the same files the zip would hold, kept in Drive since nothing is downloaded
-async function driveFromParts(perSheet, name, st) {
-  if (!toDrive()) return '';
+async function driveFromParts(perSheet, name, st, force) {
+  if (!(force ? HOSTED && !!sb : toDrive())) return '';
   const z = new JSZip();
   for (const p of perSheet) {
     const dir = sheets.length > 1 ? z.folder(sheetLabel(p.sheet)) : z;
@@ -2717,7 +2725,7 @@ async function driveFromParts(perSheet, name, st) {
   for (const sh of shots) z.folder('Listing images').file(`${sh.key} ${name} - ${sh.label}.jpg`, await jpeg(sh.cv));
   z.file(`SIS ${name} - Listing Text.txt`, listingTxt());
   await addArtwork(z);
-  return driveCopy(z, name, st);
+  return driveCopy(z, name, st, force);
 }
 
 // names that still look like a camera or file name end up on the files and the listing: check before anything goes out
@@ -2803,7 +2811,7 @@ async function runUpdate(L) {
     const imgs = await Promise.all(shots.map(async sh => new File([await jpeg(sh.cv)], `${sh.key}.jpg`, { type: 'image/jpeg' })));
     await swapMedia(L, 'image', L.images, imgs, st);
     await swapMedia(L, 'file', L.files, files.map(f => new File([f.blob], f.name, { type: f.name.endsWith('.zip') ? 'application/zip' : 'application/pdf' })), st);
-    const drv = await driveFromParts(perSheet, name, st);
+    const drv = await driveFromParts(perSheet, name, st, true);   // a refreshed legacy listing always gets a copy in Drive
     updList = null;
     const box = $('astatus'); box.textContent = 'Listing updated on Etsy: ';
     box.append(updEl('a', { href: `https://www.etsy.com/your/shops/me/listing-editor/edit/${L.listing_id}`, target: '_blank', rel: 'noopener', textContent: 'open it' }));
