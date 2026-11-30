@@ -2732,6 +2732,20 @@ async function etsyCall(body) {
   if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch (e) {} throw new Error(msg); }
   return data;
 }
+// finished size for Etsy's Width / Height fields: the size you entered for the dimension you sized by, measured for the other
+function listingSize(items) {
+  const byW = sizeBy() === 'width', r2 = x => Math.round(x * 100) / 100;
+  const w = Math.max(...items.map(i => byW ? i.v : i.u.wIn / 12)), h = Math.max(...items.map(i => byW ? i.u.hIn / 12 : i.v));
+  return { width_ft: r2(w), height_ft: r2(h) };
+}
+// fills Width, Height, Materials, Craft and "made by" on the listing; never stops the send if Etsy refuses one
+async function fillAttributes(listing_id, items, st) {
+  st('Filling in the listing details…');
+  try {
+    const r = await etsyCall({ action: 'attributes', listing_id, ...listingSize(items) });
+    return r.skipped && r.skipped.length ? ` · details not set: ${r.skipped.map(s => s.split(' (')[0]).join(', ')}` : '';
+  } catch (e) { return ` · details not set (${e.message})`; }
+}
 async function postDraft({ title, tags, desc, shots, files }, st) {
   st(`Creating the draft "${title.slice(0, 40)}…"`);
   const l = await etsyCall({ action: 'create', title, description: desc, tags: tags.split(',').map(x => x.trim()).filter(Boolean) });
@@ -2747,6 +2761,7 @@ async function postDraft({ title, tags, desc, shots, files }, st) {
     fd.set('file', new File([files[i].blob], files[i].name, { type: files[i].name.endsWith('.zip') ? 'application/zip' : 'application/pdf' }));
     await etsyCall(fd);
   }
+  l.note = await fillAttributes(l.listing_id, productItems(), st);
   return l;
 }
 $('etsyGo').addEventListener('click', async () => {
@@ -2768,6 +2783,7 @@ $('etsyGo').addEventListener('click', async () => {
     const box = $('astatus'); box.textContent = `${made.length} draft${made.length > 1 ? 's' : ''} created on Etsy: `;
     made.forEach((l, i) => { const a = document.createElement('a'); a.href = l.url; a.target = '_blank'; a.rel = 'noopener'; a.textContent = made.length > 1 ? `#${i + 1}` : 'open the draft'; box.append(a, ' '); });
     if (drv) box.append(` · ${drv}`);
+    const notes = made.map(l => l.note).filter(Boolean); if (notes.length) box.append(notes[0]);
   } catch (e) {
     st(`Etsy: ${e.message}${made.length ? ` (${made.length} draft${made.length > 1 ? 's were' : ' was'} already created; check Drafts on Etsy)` : ''}`);
   }
@@ -2873,11 +2889,13 @@ async function runUpdate(L) {
     const imgs = await Promise.all(shots.map(async sh => new File([await jpeg(sh.cv)], `${sh.key}.jpg`, { type: 'image/jpeg' })));
     await swapMedia(L, 'image', L.images, imgs, st);
     await swapMedia(L, 'file', L.files, files.map(f => new File([f.blob], f.name, { type: f.name.endsWith('.zip') ? 'application/zip' : 'application/pdf' })), st);
+    const note = await fillAttributes(L.listing_id, productItems(), st);
     const drv = await driveFromParts(perSheet, name, st, true);   // a refreshed legacy listing always gets a copy in Drive
     updList = null;
     const box = $('astatus'); box.textContent = 'Listing updated on Etsy: ';
     box.append(updEl('a', { href: `https://www.etsy.com/your/shops/me/listing-editor/edit/${L.listing_id}`, target: '_blank', rel: 'noopener', textContent: 'open it' }));
     if (drv) box.append(` · ${drv}`);
+    if (note) box.append(note);
   } catch (e) { st(`Etsy: ${e.message}. Some parts may already have changed; open the listing on Etsy to check.`); }
   btns.forEach(b => { delete $(b).dataset.busy; $(b).disabled = false; });
 }
