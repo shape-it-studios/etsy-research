@@ -54,6 +54,18 @@ header p { margin: 2px 0 0; color: var(--muted); font-size: 13.5px; }
 .tab.on { border-color: var(--accent); background: var(--accent-soft); }
 .bar .go { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .bar .status { max-width: 320px; }
+/* phones: the bar scrolls away with the page instead of covering it, and packs into a few short rows */
+@media (max-width: 760px) {
+  .bar { position: static; padding: 8px; gap: 6px; box-shadow: none; }
+  .tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; width: 100%; }
+  .tab { justify-content: center; gap: 5px; padding: 7px 4px; font-size: 13px; }
+  .tab .dot { width: 13px; height: 13px; font-size: 9px; }
+  .bar .go { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; width: 100%; }
+  .bar .go .check { font-size: 13px; align-items: center; }
+  .bar .go .status { grid-column: 1 / -1; max-width: none; order: 9; }
+  .bar .go .btn { padding: 9px 8px; font-size: 13.5px; }
+  .bar .go #allGo { grid-column: 1 / -1; }
+}
 /* main grid */
 .main { display: grid; grid-template-columns: 350px minmax(0, 1fr); gap: 16px; align-items: start; }
 @media (max-width: 900px) { .main { grid-template-columns: minmax(0, 1fr); } }
@@ -329,7 +341,7 @@ details[open] summary { margin-bottom: 12px; }
             <div class="pagebox">
               <div class="sample-tag" id="sampleTag">Example loaded: Santa Sleigh</div>
               <span class="label">Printable pages</span>
-              <canvas id="layout" width="1200" height="1500" aria-label="Page layout"></canvas>
+              <canvas id="pagesCv" width="1200" height="1500" aria-label="Page layout"></canvas>
             </div>
           </div>
           <div class="foot">
@@ -1980,7 +1992,9 @@ function readImage(f) {
     r.onerror = rej; r.readAsDataURL(f);
   });
 }
-const nameFromFile = f => { const b = f.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').replace(/\b(png|jpe?g|template|stencil|image|copy)\b/gi, '').replace(/\s+/g, ' ').trim(); return b ? b.replace(/\b\w/g, c => c.toUpperCase()) : 'Design'; };
+// phone photos arrive as "IMG_4043" or a random id like "5BB5D844-DF6C-…": neither is a name
+const CAMERA_NAME = /^(img|dsc|pxl|photo|image|screenshot|scan)[ _-]?\d|^[0-9a-f]{8}[ _-][0-9a-f]{4}[ _-][0-9a-f]{4}/i;
+const nameFromFile = f => { if (CAMERA_NAME.test(f)) return 'New Design'; const b = f.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').replace(/\b(png|jpe?g|template|stencil|image|copy)\b/gi, '').replace(/\s+/g, ' ').trim(); return b ? b.replace(/\b\w/g, c => c.toUpperCase()) : 'Design'; };
 /* ---- text designs ---- */
 const TXT_PX = 400;   // render size; masks are resolution independent
 function txtOpts() {
@@ -2407,7 +2421,7 @@ function refresh() {
   }));
   $('arrNotes').innerHTML = (M.overlaps.length || M.outside) && M.pieces.length > 1 ? `<button class="btn ghost" id="shrinkFit" type="button" style="width:100%">Shrink to fit</button>` : '';
   $('shrinkFit')?.addEventListener('click', shrinkToFit);
-  drawLayout($('layout'), M);
+  drawLayout($('pagesCv'), M);
   if (selPiece < 0 && M.pieces.length === 1) selPiece = 0;
   if (selPiece >= M.pieces.length) selPiece = -1;
   drawBoard();
@@ -2808,7 +2822,7 @@ async function driveFromParts(perSheet, name, st, force) {
 
 // names that still look like a camera or file name end up on the files and the listing: check before anything goes out
 function namesOk() {
-  const raw = /^(img|dsc|pxl|photo|image|screenshot|scan)[ _-]?\d/i, bad = [];
+  const raw = { test: s => CAMERA_NAME.test(s) || /^new design( set)?( \d+)?$/i.test(s) }, bad = [];
   if (raw.test(productName())) bad.push(`product "${productName()}"`);
   if (designs.length > 1) for (const d of designs) if (raw.test(d.name)) bad.push(`"${d.name}"`);
   return !bad.length || confirm(`These names still look like file names and will appear on the files${bad[0].startsWith('product') ? ' and the listing' : ''}:\n\n${bad.join('\n')}\n\nRename them first? Press Cancel to go back and rename, or OK to continue anyway.`) === true;
