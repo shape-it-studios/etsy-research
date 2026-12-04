@@ -211,6 +211,7 @@ details[open] summary { margin-bottom: 12px; }
       <label class="check" id="driveBox" hidden title="Saves the templates, guides, images, listing text and artwork to New Templates / theme / template name in Google Drive instead of downloading a zip"><input type="checkbox" id="driveToo" checked> <span>Save to Drive</span></label>
       <label class="check" id="eachBox" hidden title="Also makes listing images and text for each sheet, so each can be listed on its own as well as in the bundle"><input type="checkbox" id="eachToo"> <span>Also list each on its own</span></label>
       <div class="status" id="astatus" role="status">Mark each tab "Looks good" to enable.</div>
+      <button class="btn ghost" id="driveRetry" type="button" hidden style="width:100%">Finish saving to Drive</button>
       <button class="btn" id="allGo" type="button" disabled>Create full set (.zip)</button>
       <button class="btn ghost" id="etsyGo" type="button" disabled hidden title="Creates a draft listing in your Etsy shop with the photos, files and text. Nothing is published.">Send to Etsy as draft</button>
       <button class="btn ghost" id="etsyUpd" type="button" disabled hidden title="Replaces the photos, files, title, tags and description of one of your live listings with this product. You confirm before anything changes.">Update existing listing</button>
@@ -2771,19 +2772,44 @@ async function driveCopy(zip, name, st, force) {
   if (!(force ? HOSTED && !!sb : toDrive())) return '';
   const list = []; zip.forEach((path, f) => { if (!f.dir) list.push([path, f]); });
   const safe = name.replace(/[\\/]/g, '-'), themeDir = DRIVE_THEME[$('theme').value] || 'Everyday';
+  $('driveRetry').hidden = true;
   let n = 0;
   try {
     for (const [path, f] of list) {
-      st(`Saving to Drive ${++n} of ${list.length}…`);
+      st(`Saving to Drive ${++n} of ${list.length}… keep this screen open`);
       const parts = path.split('/'), file = parts.pop(), ext = file.split('.').pop().toLowerCase();
       const type = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', txt: 'text/plain', zip: 'application/zip' }[ext] || 'application/octet-stream';
-      const fd = new FormData(); fd.set('path', [themeDir, safe, ...parts].join('/')); fd.set('file', new File([await f.async('blob')], file, { type }));
-      const { error } = await sb.functions.invoke('drive-save', { body: fd });
-      if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch (e) {} throw new Error(msg); }
+      const blob = await f.async('blob');
+      // a phone drops requests when the app goes to the background or the signal blips: wait until it's back and try again
+      for (let attempt = 1; ; attempt++) {
+        while (document.hidden) await new Promise(r => setTimeout(r, 500));
+        const fd = new FormData(); fd.set('path', [themeDir, safe, ...parts].join('/')); fd.set('file', new File([blob], file, { type }));
+        const { error } = await sb.functions.invoke('drive-save', { body: fd });
+        if (!error) break;
+        let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch (e) {}
+        if (attempt >= 4) throw new Error(msg);
+        st(`Saving to Drive ${n} of ${list.length}… retrying (${msg})`);
+        await new Promise(r => setTimeout(r, 2000 * attempt));
+      }
     }
     return `copied to Drive (New Templates / ${themeDir} / ${safe})`;
-  } catch (e) { return `Drive copy stopped after ${n - 1} of ${list.length}: ${e.message}`; }
+  } catch (e) {
+    // offer to pick up where it stopped: files already saved are skipped
+    const rest = new JSZip(); list.slice(n - 1).forEach(([path, f]) => rest.file(path, f.async('blob')));
+    driveResume = { zip: rest, name, force };
+    $('driveRetry').hidden = false;
+    return `Drive copy stopped after ${n - 1} of ${list.length}: ${e.message}. Tap "Finish saving to Drive" to save the rest`;
+  }
 }
+let driveResume = null;
+$('driveRetry').addEventListener('click', async () => {
+  if (!driveResume) return;
+  const b = $('driveRetry'), r = driveResume; b.disabled = true;
+  const st = t => $('astatus').textContent = t;
+  const msg = await driveCopy(r.zip, r.name, st, true);
+  st(msg.charAt(0).toUpperCase() + msg.slice(1)); b.disabled = false;
+  if (!b.hidden) return; driveResume = null;
+});
 // each sheet as its own product: images and listing text, built by briefly treating that sheet as the whole product
 // runs fn once per sheet with that sheet treated as the whole product (images, listing text), then restores everything
 async function eachOwnListing(fn, st) {
