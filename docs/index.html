@@ -1741,15 +1741,22 @@ async function renderPlywood(M) {
   const onePiece = M.pieces.length === 1;
   const s = (onePiece ? 1250 : 1040) / SHEET_L, sw = SHEET_S * s, sh = SHEET_L * s;
   const P = shapePath(M.loops, s, (M.boardOff.x - M.ox) * s, (M.boardOff.y - M.oy) * s);
+  // outlines only (not the middles of windows, gaps etc.): the whole footprint each piece takes out of the sheet
+  const inPoly = (x, y, l) => { let c = false; for (let i = 0, j = l.length - 1; i < l.length; j = i++) { const [xi, yi] = l[i], [xj, yj] = l[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; };
+  const outer = M.loops.filter(l => M.loops.filter(o => o !== l && inPoly(l[0][0], l[0][1], o)).length % 2 === 0);
+  const O = shapePath(outer, s, (M.boardOff.x - M.ox) * s, (M.boardOff.y - M.oy) * s);
   g.save();
   g.translate(390, 575); g.rotate(-11 * Math.PI / 180); g.translate(-sw / 2, -sh / 2);
   g.save(); g.shadowColor = 'rgba(0,0,0,.25)'; g.shadowBlur = 20; g.shadowOffsetX = 6; g.shadowOffsetY = 8; g.drawImage(wood, 0, 0, sw, sh); g.restore();
   g.lineJoin = 'round'; g.strokeStyle = '#111'; g.lineWidth = onePiece ? 6 : 5;
   {
     // the holes in the sheet, and the cut-outs lifted out beside them
-    g.globalCompositeOperation = 'destination-out'; g.fill(P, 'evenodd'); g.globalCompositeOperation = 'source-over';
-    g.stroke(P);
+    // the middles fall out with the piece, so the sheet loses each piece's whole footprint
+    g.globalCompositeOperation = 'destination-out'; g.fill(O); g.globalCompositeOperation = 'source-over';
+    g.stroke(O);
     g.save(); if (onePiece) g.translate(sw * 0.42, sh * 0.035); else g.translate(sw * 0.62, -sh * 0.03);
+    // clear under the lifted piece so its holes show the background, not the sheet behind it
+    g.globalCompositeOperation = 'destination-out'; g.fill(O); g.globalCompositeOperation = 'source-over';
     g.save(); g.shadowColor = 'rgba(0,0,0,.3)'; g.shadowBlur = 16; g.shadowOffsetX = 5; g.shadowOffsetY = 6; g.fillStyle = '#e8dcb5'; g.fill(P, 'evenodd'); g.restore();
     g.save(); g.clip(P, 'evenodd'); g.drawImage(wood, 0, 0, sw, sh); g.restore();
     g.stroke(P); g.restore();
