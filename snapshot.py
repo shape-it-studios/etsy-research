@@ -375,6 +375,14 @@ def run(etsy):
         auto_track(conn, etsy)
         print("Candidate names")
         name_candidates(conn, etsy)
+        print("Refresh dashboard snapshots")
+        # the dashboard reads daily snapshots of the score views (see speed.sql); a failure here must not lose the run
+        try:
+            conn.execute("select refresh_research_views()")
+            conn.commit()
+        except psycopg.Error as e:
+            conn.rollback()
+            print(f"!! dashboard refresh failed: {e}")
 
 
 if __name__ == "__main__":
