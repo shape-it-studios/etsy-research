@@ -349,6 +349,12 @@ details[open] summary { margin-bottom: 12px; }
             <span><button class="linkbtn" id="dlTpl" type="button">Download this sheet's template PDF</button> <span class="status" id="lstatus"></span></span>
           </div>
         </div>
+        <div class="panel" id="noteBox" hidden style="margin-top:14px">
+          <label class="label" for="aiAsk">Tell Claude about this product</label>
+          <textarea id="aiAsk" rows="3" placeholder="e.g. There are two star designs on the sheet. Buyers can make either one or both."></textarea>
+          <button class="btn ghost" id="aiAskGo" type="button" style="width:100%;margin-top:6px">Update guide &amp; listing with Claude</button>
+          <p class="hint">Claude changes the guide and listing to match. The Write buttons on those tabs use this note too. <span class="status" id="nstatus"></span></p>
+        </div>
       </section>
 
       <!-- Guide -->
@@ -365,10 +371,6 @@ details[open] summary { margin-bottom: 12px; }
             <div id="aiBox" hidden>
               <button class="btn ghost" id="aiGo" type="button" style="width:100%">Write welcome with Claude</button>
               <p class="hint">Rewrites the welcome and suggests paint and light colors.</p>
-              <label class="label" for="aiAsk" style="margin-top:12px">Tell Claude what to change</label>
-              <textarea id="aiAsk" rows="3" placeholder="e.g. There are two star designs on the sheet: explain buyers can make either one or both, and add a step about choosing."></textarea>
-              <button class="btn ghost" id="aiAskGo" type="button" style="width:100%;margin-top:6px">Update guide with Claude</button>
-              <p class="hint">Changes the welcome, tools and steps text as you describe. Check it over before you mark it.</p>
             </div>
           </div>
           <div class="panel">
@@ -436,10 +438,6 @@ details[open] summary { margin-bottom: 12px; }
             <div id="laiBox" hidden>
               <button class="btn ghost" id="laiGo" type="button" style="width:100%">Write title, intro &amp; tags with Claude</button>
               <p class="hint">The specs, FAQ and policy sections stay as written.</p>
-              <label class="label" for="laiAsk" style="margin-top:12px">Tell Claude what to change</label>
-              <textarea id="laiAsk" rows="3" placeholder="e.g. Mention there are two star options included and buyers can make either or both."></textarea>
-              <button class="btn ghost" id="laiAskGo" type="button" style="width:100%;margin-top:6px">Update listing with Claude</button>
-              <p class="hint">Changes the title, tags and description as you describe.</p>
             </div>
           </div>
           <div class="panel">
@@ -1361,10 +1359,18 @@ function productBrief() {
 }
 const AI_ERR = (e, what) => e && e.code === 'not_granted' ? 'Claude access was declined for this page.' : e && e.code === 'rate_limited' ? 'Too many requests just now. Try again in a minute.' : `Claude could not ${what} this time.`;
 // free-form change to the guide text: the fill-ins and conditions stay, so it still works for every sheet
-async function aiGuideAsk() {
-  const ask = $('aiAsk').value.trim(); if (!ask) { $('aiAsk').focus(); return; }
-  const sample = await getSampler(); if (!sample) return;
-  const btn = $('aiAskGo'); btn.disabled = true; $('gstatus').textContent = 'Claude is updating the guide…';
+const sellerNote = () => $('aiAsk').value.trim();
+const noteLine = () => sellerNote() ? `\nSeller's notes about this product (take these into account): ${sellerNote()}` : '';
+async function aiNoteGo() {
+  const ask = sellerNote(); if (!ask) { $('aiAsk').focus(); return; }
+  const btn = $('aiAskGo'); btn.disabled = true; $('nstatus').textContent = 'Claude is updating the guide and listing…';
+  const [g, l] = await Promise.all([aiGuideAsk(ask), aiListingAsk(ask)]);
+  $('nstatus').textContent = [g, l].join(' ');
+  btn.disabled = false;
+}
+async function aiGuideAsk(ask) {
+  const sample = await getSampler(); if (!sample) return '';
+  $('gstatus').textContent = 'Claude is updating the guide…';
   const prompt = `You edit the how-to guide text for Shape It Studios, a small Etsy shop selling printable trace-and-cut plywood yard-art templates (the buyer prints pages, tapes them together, traces onto 4x8 ft plywood, cuts with a jigsaw, paints it${isLit() ? ' and backs it with string lights' : ''}).
 
 Product: ${productName()}
@@ -1392,14 +1398,13 @@ Apply the instruction. Reply as JSON only, including only the sections you chang
     const changed = [];
     for (const k of ['welcome', 'tools', 'steps']) if (r && typeof r[k] === 'string' && r[k].trim()) { $('t_' + k).value = r[k].trim(); edited[k] = true; $('e_' + k).hidden = false; changed.push(k); }
     untick('guide'); refreshGuideSide();
-    $('gstatus').textContent = changed.length ? `Claude updated the ${changed.join(', ')}. Check it over; Reset puts the standard text back.` : 'Claude made no changes.';
-  } catch (e) { $('gstatus').textContent = AI_ERR(e, 'update the guide'); if (e && e.code === 'not_granted') $('aiBox').hidden = true; }
-  btn.disabled = false;
+    $('gstatus').textContent = changed.length ? `Claude updated the guide ${changed.join(', ')}. Check it over; Reset puts the standard text back.` : 'Claude made no changes to the guide.';
+  } catch (e) { $('gstatus').textContent = AI_ERR(e, 'update the guide'); if (e && e.code === 'not_granted') $('noteBox').hidden = true; }
+  return $('gstatus').textContent;
 }
-async function aiListingAsk() {
-  const ask = $('laiAsk').value.trim(); if (!ask) { $('laiAsk').focus(); return; }
-  const sample = await getSampler(); if (!sample) return;
-  const btn = $('laiAskGo'); btn.disabled = true; $('tstatus').textContent = 'Claude is updating the listing…';
+async function aiListingAsk(ask) {
+  const sample = await getSampler(); if (!sample) return '';
+  $('tstatus').textContent = 'Claude is updating the listing…';
   const prompt = `You edit Etsy listings for Shape It Studios, a small Etsy shop selling printable trace-and-cut plywood yard-art templates (digital download PDFs).
 
 Product: ${productName()}
@@ -1425,9 +1430,9 @@ Apply the instruction. Reply as JSON only, including only what you changed: {"ti
     if (typeof r?.description === 'string' && r.description.trim()) { $('l_desc').value = r.description.trim(); ledited.desc = true; changed.push('description'); }
     for (const k of Object.keys(ledited)) $('le_' + k).hidden = !ledited[k];
     countText(); untick('listing');
-    $('tstatus').textContent = changed.length ? `Claude updated the ${changed.join(', ')}. Check it over before you mark it.` : 'Claude made no changes.';
+    $('tstatus').textContent = changed.length ? `Claude updated the listing ${changed.join(', ')}. Check it over before you mark it.` : 'Claude made no changes to the listing.';
   } catch (e) { $('tstatus').textContent = AI_ERR(e, 'update the listing'); if (e && e.code === 'not_granted') $('laiBox').hidden = true; }
-  btn.disabled = false;
+  return $('tstatus').textContent;
 }
 async function aiWelcome() {
   const sample = await getSampler(); if (!sample) return;
@@ -1437,7 +1442,7 @@ async function aiWelcome() {
 Product: ${productName()}
 Occasion: ${$('theme').selectedOptions[0].text}
 Made for: ${isIndoor() ? 'indoor decor (hung on a wall)' : 'outdoor yard art'}${isLit() ? ', lit from behind with string lights' : ', no lights (a painted freestanding piece)'}
-Seller's description: ${$('desc').value.trim() || '(none)'}
+Seller's description: ${$('desc').value.trim() || '(none)'}${noteLine()}
 
 Here is the shop's current welcome text for the how-to guide. It contains placeholders in curly braces such as {name} and {opener}; keep every placeholder exactly as written. Keep its warm, friendly, slightly playful voice, its structure, the social handles, the numbered list and the sign-off. You may replace the {opener} placeholder with one or two opening sentences written for this specific product and occasion, and lightly adjust wording elsewhere. Use US spelling except keep "Shape It Studios". No emoji.
 
@@ -1739,13 +1744,12 @@ async function renderPlywood(M) {
   g.save();
   g.translate(390, 575); g.rotate(-11 * Math.PI / 180); g.translate(-sw / 2, -sh / 2);
   g.save(); g.shadowColor = 'rgba(0,0,0,.25)'; g.shadowBlur = 20; g.shadowOffsetX = 6; g.shadowOffsetY = 8; g.drawImage(wood, 0, 0, sw, sh); g.restore();
-  g.lineJoin = 'round'; g.strokeStyle = '#111'; g.lineWidth = 6;
-  if (!onePiece) g.stroke(P);   // several pieces: traced on the sheet as laid out
-  else {
-    // one piece: the hole in the sheet, and the cut-out lifted out beside it
+  g.lineJoin = 'round'; g.strokeStyle = '#111'; g.lineWidth = onePiece ? 6 : 5;
+  {
+    // the holes in the sheet, and the cut-outs lifted out beside them
     g.globalCompositeOperation = 'destination-out'; g.fill(P, 'evenodd'); g.globalCompositeOperation = 'source-over';
     g.stroke(P);
-    g.save(); g.translate(sw * 0.42, sh * 0.035);
+    g.save(); if (onePiece) g.translate(sw * 0.42, sh * 0.035); else g.translate(sw * 0.62, -sh * 0.03);
     g.save(); g.shadowColor = 'rgba(0,0,0,.3)'; g.shadowBlur = 16; g.shadowOffsetX = 5; g.shadowOffsetY = 6; g.fillStyle = '#e8dcb5'; g.fill(P, 'evenodd'); g.restore();
     g.save(); g.clip(P, 'evenodd'); g.drawImage(wood, 0, 0, sw, sh); g.restore();
     g.stroke(P); g.restore();
@@ -2036,7 +2040,7 @@ Product: ${x.name}
 What it is: ${x.what}
 Occasion: ${$('theme').selectedOptions[0].text}
 Made for: ${isIndoor() ? 'indoor decor (hung on a wall)' : 'outdoor yard art'}${isLit() ? ', lit from behind with string lights' : ', no lights (a painted freestanding piece)'}
-Seller's description: ${$('desc').value.trim() || '(none)'}
+Seller's description: ${$('desc').value.trim() || '(none)'}${noteLine()}
 
 Their best-selling listing, for style:
 Title: "Santa Sleigh Template PDF 6x4ft, Christmas Yard Art, Plywood Project, Digital Download"
@@ -3063,10 +3067,9 @@ document.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click'
   setTimeout(() => b.textContent = 'Copy', 1500);
 }));
 $('aiGo').addEventListener('click', aiWelcome);
-$('aiAskGo').addEventListener('click', aiGuideAsk);
-$('laiAskGo').addEventListener('click', aiListingAsk);
+$('aiAskGo').addEventListener('click', aiNoteGo);
 $('laiGo').addEventListener('click', aiListing);
-getSampler().then(s => { if (s) { $('aiBox').hidden = false; $('laiBox').hidden = false; } });
+getSampler().then(s => { if (s) { $('aiBox').hidden = false; $('laiBox').hidden = false; $('noteBox').hidden = false; } });
 asset('wood').then(i => { woodImg = i; drawBoard(); });
 $('addSheet').addEventListener('click', () => {
   const base = sheets[selSheet] || sheets[sheets.length - 1];
@@ -3085,7 +3088,7 @@ if (HOSTED) {
     const { data } = sb ? await sb.auth.getSession() : { data: {} };
     const inn = !!data?.session;
     $('login').hidden = inn; $('wrapMain').hidden = !inn;
-    if (inn) { $('aiBox').hidden = false; $('laiBox').hidden = false; }
+    if (inn) { $('aiBox').hidden = false; $('laiBox').hidden = false; $('noteBox').hidden = false; }
   };
   $('loginForm').addEventListener('submit', async e => {
     e.preventDefault(); $('lErr').textContent = 'Signing in…';
