@@ -68,6 +68,9 @@ Edge functions the builder uses (deployed in Supabase): `etsy-oauth` (one-time s
 
 ## Research dashboard
 
+The product ideas and their examples read daily snapshots of the score views (`speed.sql`), refreshed at the end of each `snapshot.py` run. After changing `scores.sql`, re-run `speed.sql` (it recreates the snapshots and the two views that use them).
+
+
 `docs/research/index.html`:
 
 - **Competitors**: every shop the searches have found, with sales, fitting listings, main subjects and search presence. A switch per shop turns tracking on or off (applies from the next morning's run). Candidates are shops seen in searches but not tracked yet.
