@@ -365,6 +365,10 @@ details[open] summary { margin-bottom: 12px; }
             <div id="aiBox" hidden>
               <button class="btn ghost" id="aiGo" type="button" style="width:100%">Write welcome with Claude</button>
               <p class="hint">Rewrites the welcome and suggests paint and light colors.</p>
+              <label class="label" for="aiAsk" style="margin-top:12px">Tell Claude what to change</label>
+              <textarea id="aiAsk" rows="3" placeholder="e.g. There are two star designs on the sheet: explain buyers can make either one or both, and add a step about choosing."></textarea>
+              <button class="btn ghost" id="aiAskGo" type="button" style="width:100%;margin-top:6px">Update guide with Claude</button>
+              <p class="hint">Changes the welcome, tools and steps text as you describe. Check it over before you mark it.</p>
             </div>
           </div>
           <div class="panel">
@@ -432,6 +436,10 @@ details[open] summary { margin-bottom: 12px; }
             <div id="laiBox" hidden>
               <button class="btn ghost" id="laiGo" type="button" style="width:100%">Write title, intro &amp; tags with Claude</button>
               <p class="hint">The specs, FAQ and policy sections stay as written.</p>
+              <label class="label" for="laiAsk" style="margin-top:12px">Tell Claude what to change</label>
+              <textarea id="laiAsk" rows="3" placeholder="e.g. Mention there are two star options included and buyers can make either or both."></textarea>
+              <button class="btn ghost" id="laiAskGo" type="button" style="width:100%;margin-top:6px">Update listing with Claude</button>
+              <p class="hint">Changes the title, tags and description as you describe.</p>
             </div>
           </div>
           <div class="panel">
@@ -1344,6 +1352,83 @@ function getSampler() {
   return samplerP;
 }
 let samplerP = null;
+// what the product is, for Claude: each sheet and the designs and sizes on it
+function productBrief() {
+  return sheets.map((s, i) => {
+    const M = computeSheet(s);
+    return `Sheet ${i + 1} (${M.printed.length} pages): ` + M.items.map(it => `${it.design.name} ${fmtFtIn(it.u.wIn)} wide x ${fmtFtIn(it.u.hIn)} tall${it.copies > 1 ? ` x${it.copies}` : ''}${it.halves ? ' (cut as 2 halves)' : ''}`).join('; ');
+  }).join('\n');
+}
+const AI_ERR = (e, what) => e && e.code === 'not_granted' ? 'Claude access was declined for this page.' : e && e.code === 'rate_limited' ? 'Too many requests just now. Try again in a minute.' : `Claude could not ${what} this time.`;
+// free-form change to the guide text: the fill-ins and conditions stay, so it still works for every sheet
+async function aiGuideAsk() {
+  const ask = $('aiAsk').value.trim(); if (!ask) { $('aiAsk').focus(); return; }
+  const sample = await getSampler(); if (!sample) return;
+  const btn = $('aiAskGo'); btn.disabled = true; $('gstatus').textContent = 'Claude is updating the guide…';
+  const prompt = `You edit the how-to guide text for Shape It Studios, a small Etsy shop selling printable trace-and-cut plywood yard-art templates (the buyer prints pages, tapes them together, traces onto 4x8 ft plywood, cuts with a jigsaw, paints it${isLit() ? ' and backs it with string lights' : ''}).
+
+Product: ${productName()}
+Occasion: ${$('theme').selectedOptions[0].text}
+Made for: ${isIndoor() ? 'indoor decor (hung on a wall)' : 'outdoor yard art'}${isLit() ? ', lit from behind' : ', no lights'}
+What is on each printable sheet:
+${productBrief()}
+
+The guide text below is a template. Words in {curly braces} are filled in automatically per sheet (e.g. {name}, {pages}, {lights_line}); {if flag}...{/if} and {if !flag}...{/if} blocks appear only when the flag applies. Keep every placeholder and every {if}/{/if} block exactly as written unless the instruction says otherwise, keep the shop's warm, practical voice and US spelling, no emoji. TOOLS is one item per line. STEPS starts each step with "# Title" on its own line.
+
+The seller's instruction: ${ask}
+
+WELCOME:
+${$('t_welcome').value}
+
+TOOLS:
+${$('t_tools').value}
+
+STEPS:
+${$('t_steps').value}
+
+Apply the instruction. Reply as JSON only, including only the sections you changed, each as the full updated text with \n line breaks: {"welcome": "...", "tools": "...", "steps": "..."}`;
+  try {
+    const r = await sample.json(prompt);
+    const changed = [];
+    for (const k of ['welcome', 'tools', 'steps']) if (r && typeof r[k] === 'string' && r[k].trim()) { $('t_' + k).value = r[k].trim(); edited[k] = true; $('e_' + k).hidden = false; changed.push(k); }
+    untick('guide'); refreshGuideSide();
+    $('gstatus').textContent = changed.length ? `Claude updated the ${changed.join(', ')}. Check it over; Reset puts the standard text back.` : 'Claude made no changes.';
+  } catch (e) { $('gstatus').textContent = AI_ERR(e, 'update the guide'); if (e && e.code === 'not_granted') $('aiBox').hidden = true; }
+  btn.disabled = false;
+}
+async function aiListingAsk() {
+  const ask = $('laiAsk').value.trim(); if (!ask) { $('laiAsk').focus(); return; }
+  const sample = await getSampler(); if (!sample) return;
+  const btn = $('laiAskGo'); btn.disabled = true; $('tstatus').textContent = 'Claude is updating the listing…';
+  const prompt = `You edit Etsy listings for Shape It Studios, a small Etsy shop selling printable trace-and-cut plywood yard-art templates (digital download PDFs).
+
+Product: ${productName()}
+Occasion: ${$('theme').selectedOptions[0].text}
+What is on each printable sheet:
+${productBrief()}
+
+The description below is a template: words in {curly braces} are filled in automatically (sizes, page counts, lists) and {if flag}...{/if} blocks appear only when they apply. Keep every placeholder and block unless the instruction says otherwise. Keep the existing sections, emoji headings, FAQ and policy text, voice and US spelling. Title max 140 characters. Tags: exactly 13, lowercase, each 20 characters or fewer.
+
+The seller's instruction: ${ask}
+
+TITLE: ${$('l_title').value}
+TAGS: ${$('l_tags').value}
+DESCRIPTION:
+${$('l_desc').value}
+
+Apply the instruction. Reply as JSON only, including only what you changed: {"title": "...", "tags": ["..."], "description": "...full updated description with \n line breaks..."}`;
+  try {
+    const r = await sample.json(prompt);
+    const changed = [];
+    if (typeof r?.title === 'string' && r.title.trim()) { $('l_title').value = r.title.trim().slice(0, 140); ledited.title = true; changed.push('title'); }
+    if (Array.isArray(r?.tags) && r.tags.length) { $('l_tags').value = [...new Set(r.tags.map(x => String(x).trim().toLowerCase()).filter(x => x && x.length <= 20))].slice(0, 13).join(', '); ledited.tags = true; changed.push('tags'); }
+    if (typeof r?.description === 'string' && r.description.trim()) { $('l_desc').value = r.description.trim(); ledited.desc = true; changed.push('description'); }
+    for (const k of Object.keys(ledited)) $('le_' + k).hidden = !ledited[k];
+    countText(); untick('listing');
+    $('tstatus').textContent = changed.length ? `Claude updated the ${changed.join(', ')}. Check it over before you mark it.` : 'Claude made no changes.';
+  } catch (e) { $('tstatus').textContent = AI_ERR(e, 'update the listing'); if (e && e.code === 'not_granted') $('laiBox').hidden = true; }
+  btn.disabled = false;
+}
 async function aiWelcome() {
   const sample = await getSampler(); if (!sample) return;
   const M = computeSheet(sheets[selSheet]), v = guideTokens(M), btn = $('aiGo'); btn.disabled = true; $('gstatus').textContent = 'Claude is writing…';
@@ -2978,6 +3063,8 @@ document.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click'
   setTimeout(() => b.textContent = 'Copy', 1500);
 }));
 $('aiGo').addEventListener('click', aiWelcome);
+$('aiAskGo').addEventListener('click', aiGuideAsk);
+$('laiAskGo').addEventListener('click', aiListingAsk);
 $('laiGo').addEventListener('click', aiListing);
 getSampler().then(s => { if (s) { $('aiBox').hidden = false; $('laiBox').hidden = false; } });
 asset('wood').then(i => { woodImg = i; drawBoard(); });
