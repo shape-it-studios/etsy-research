@@ -87,7 +87,7 @@ input:focus-visible, button:focus-visible, select:focus-visible, textarea:focus-
 .textbox { margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: grid; gap: 10px; background: var(--bg); }
 .textbox canvas { width: 100%; height: auto; background: #fff; border: 1px solid var(--line); border-radius: 6px; }
 .textbox input[type=range] { width: 100%; accent-color: var(--accent); }
-.drow { display: grid; grid-template-columns: 14px 44px minmax(0, 1fr) 30px 30px; gap: 6px; align-items: center; border-radius: 6px; }
+.drow { display: grid; grid-template-columns: 14px 44px minmax(0, 1fr) 30px 30px 30px; gap: 6px; align-items: center; border-radius: 6px; }
 .drow .grip { cursor: grab; color: var(--muted); font-size: 14px; line-height: 1; text-align: center; user-select: none; touch-action: none; }
 .drow.dragging { opacity: .45; }
 .drow.drop-above { box-shadow: 0 -2px 0 var(--accent); }
@@ -156,6 +156,10 @@ details[open] summary { margin-bottom: 12px; }
 .okbox { display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; }
 .okbox input { width: 18px; height: 18px; accent-color: var(--ok); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+.brwrap { background: #fff; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; touch-action: none; display: flex; justify-content: center; }
+#brCv { display: block; max-width: 100%; max-height: 56vh; touch-action: none; cursor: crosshair; }
+.brbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.brbar .seg { min-width: 180px; }
 .modal { border: 1px solid var(--line); border-radius: 12px; padding: 0; width: min(720px, calc(100vw - 32px)); max-height: 86vh; background: var(--panel); color: var(--ink); }
 .modal::backdrop { background: rgba(10, 18, 26, .55); }
 .modal .mhead { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
@@ -172,6 +176,23 @@ details[open] summary { margin-bottom: 12px; }
 .thumbs img, .thumbs canvas { width: 70px; height: 56px; object-fit: cover; border-radius: 4px; border: 1px solid var(--line); background: #fff; }
 </style>
 
+<dialog class="modal" id="brModal" aria-label="Draw bridges">
+  <div class="mhead"><h2 id="brTitle">Bridges &amp; trims</h2><button class="ibtn" type="button" id="brClose" aria-label="Close" style="width:30px">×</button></div>
+  <div class="mbody" style="display:grid;gap:10px">
+    <p class="hint" style="margin:0">Join floating pieces by drawing bridges across the gaps: drag from one side to the other for a straight bridge. Trim rubs out wood, e.g. a sliver too thin to cut.</p>
+    <div class="brbar">
+      <div class="seg" id="brMode"><button type="button" data-v="add" class="on">Bridge</button><button type="button" data-v="cut">Trim</button></div>
+      <label style="display:flex;gap:6px;align-items:center;font-size:14px">Width <input type="range" id="brW" min="1" max="8" step="0.5" value="2.5" style="width:110px"> <span id="brWv" class="mono">2.5in</span></label>
+      <button type="button" class="linkbtn" id="brUndo">Undo</button>
+      <button type="button" class="linkbtn" id="brClear">Clear all</button>
+    </div>
+    <div class="brwrap"><canvas id="brCv"></canvas></div>
+    <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap">
+      <span class="status" id="brInfo"></span>
+      <button class="btn" type="button" id="brDone">Use this</button>
+    </div>
+  </div>
+</dialog>
 <dialog class="modal" id="updModal" aria-label="Update an existing listing">
   <div class="mhead"><h2 id="updTitle">Update an existing listing</h2><button class="ibtn" type="button" id="updClose" aria-label="Close" style="width:30px">×</button></div>
   <div class="mbody" id="updBody"></div>
@@ -807,10 +828,12 @@ const productName = () => ($('name').value || 'Template').trim();
 
 // one design at one finished size, upright and cleaned (cached)
 const uprightCache = new Map();
+// the artwork's shape, with any bridges and trims drawn in the editor
+const designMask = d => d.edit ? d.edit.m : getMask(d.img);
 function designUpright(d, vFt) {
   const clean = $('clean').checked, by = sizeBy(), key = `${d.id}.${d.ver || 0}|${d.rot}|${vFt}|${by}|${clean}`;
   if (uprightCache.has(key)) return uprightCache.get(key);
-  let m = rotN(getMask(d.img), d.rot);
+  let m = rotN(designMask(d), d.rot);
   const dim = mm => by === 'width' ? mm.w : mm.h;
   // a piece of a text design is sized as a share of the whole text, so every letter comes out the same scale
   const share = d.frac ? (by === 'width') !== (d.rot % 2 === 1) ? d.frac.w : d.frac.h : 1;
@@ -2311,7 +2334,7 @@ async function addFiles(list) {
 // the separate shapes in one piece of artwork (small bits like a dot inside a shape's box go with that shape)
 function partsOf(d) {
   if (d._parts) return d._parts;
-  const m = getMask(d.img), { lab, comps } = components(m.d, m.w, m.h, 1);
+  const m = designMask(d), { lab, comps } = components(m.d, m.w, m.h, 1);
   const total = comps.reduce((a, c) => a + c.area, 0);
   const box = comps.map(() => ({ x0: m.w, y0: m.h, x1: -1, y1: -1 }));
   for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) { const l = lab[y * m.w + x]; if (l < 0 || m.d[y * m.w + x] !== 1) continue; const b = box[l]; if (x < b.x0) b.x0 = x; if (x > b.x1) b.x1 = x; if (y < b.y0) b.y0 = y; if (y > b.y1) b.y1 = y; }
@@ -2386,7 +2409,7 @@ function renderDesigns() {
     const grip = document.createElement('span'); grip.className = 'grip'; grip.textContent = '⋮⋮'; grip.title = 'Drag to reorder'; grip.setAttribute('aria-hidden', 'true');
     if (designs.length > 1) grip.addEventListener('pointerdown', e => startReorder(e, row)); else grip.style.visibility = 'hidden';
     row.append(grip);
-    const im = document.createElement('img'); im.alt = ''; im.src = d.url; im.style.transform = `rotate(${d.rot * 90}deg)`;
+    const im = document.createElement('img'); im.alt = ''; im.src = d.thumb || d.url; im.style.transform = `rotate(${d.rot * 90}deg)`;
     const nm = document.createElement('input'); nm.type = 'text'; nm.value = d.name; nm.setAttribute('aria-label', 'Design name');
     nm.setAttribute('aria-label', designs.length > 1 ? 'Design name' : 'Name'); nm.placeholder = 'Design name';
     nm.addEventListener('input', () => {
@@ -2409,7 +2432,13 @@ function renderDesigns() {
       rot.textContent = '✎'; rot.title = 'Edit the text, font or spacing';
       rot = rot.cloneNode(true); rot.addEventListener('click', () => editText(d));
     }
-    row.append(im, nm, rot, rm); box.append(row);
+    let br = document.createElement('span');
+    if (!d.txt) {
+      br = document.createElement('button'); br.type = 'button'; br.className = 'ibtn'; br.textContent = '✏'; br.title = 'Draw bridges to join floating pieces, or trim';
+      if (d.edit) br.style.color = 'var(--accent)';
+      br.addEventListener('click', () => openBridges(d));
+    }
+    row.append(im, nm, rot, br, rm); box.append(row);
     const n = partsOf(d).length;
     if (n > 1) {
       const sp = document.createElement('button'); sp.type = 'button'; sp.className = 'linkbtn'; sp.style.margin = '-2px 0 4px 70px';
@@ -2419,6 +2448,113 @@ function renderDesigns() {
     }
   });
 }
+/* =================== BRIDGES: join floating pieces / trim slivers =================== */
+// strokes are kept in the artwork's own pixels (before rotation), so they follow the design through rotate, resize and split
+const BR = { d: null, strokes: [], mode: 'add', live: null, s: 1, base: null, baseCv: null, viewW: 0, viewH: 0 };
+function brPxPerIn(d) {
+  const m = getMask(d.img), line = sheets.flatMap(s => s.lines).find(l => l.did === d.id), v = line ? line.v : 6;
+  const odd = d.rot % 2 === 1, dim = sizeBy() === 'width' ? (odd ? m.h : m.w) : (odd ? m.w : m.h);
+  return { ppi: dim / (v * 12), v };
+}
+function maskCanvas(m, color) {
+  const c = document.createElement('canvas'); c.width = m.w; c.height = m.h;
+  const g = c.getContext('2d'), id = g.createImageData(m.w, m.h), [r, gg, b] = color;
+  for (let i = 0; i < m.d.length; i++) if (m.d[i]) { const k = i * 4; id.data[k] = r; id.data[k + 1] = gg; id.data[k + 2] = b; id.data[k + 3] = 255; }
+  g.putImageData(id, 0, 0); return c;
+}
+function brStroke(g, st, k) {
+  g.lineCap = 'round'; g.lineJoin = 'round'; g.lineWidth = Math.max(1, st.w * k);
+  g.beginPath(); st.pts.forEach(([x, y], i) => i ? g.lineTo(x * k, y * k) : g.moveTo(x * k, y * k));
+  if (st.pts.length === 1) g.lineTo(st.pts[0][0] * k + 0.01, st.pts[0][1] * k);
+  g.stroke();
+}
+// the shape with every stroke applied, at scale k, as a canvas (bridges shown in blue when preview)
+function brCompose(k, preview) {
+  const m = BR.base, c = document.createElement('canvas'); c.width = Math.max(1, Math.round(m.w * k)); c.height = Math.max(1, Math.round(m.h * k));
+  const g = c.getContext('2d'); g.imageSmoothingEnabled = true; g.drawImage(BR.baseCv, 0, 0, c.width, c.height);
+  for (const st of [...BR.strokes, ...(BR.live ? [BR.live] : [])]) {
+    g.globalCompositeOperation = st.mode === 'cut' ? 'destination-out' : 'source-over';
+    g.strokeStyle = st.mode === 'cut' ? '#000' : preview ? '#3b82f6' : '#000';
+    brStroke(g, st, k);
+  }
+  g.globalCompositeOperation = 'source-over';
+  return c;
+}
+function brDraw() {
+  const cv = $('brCv'), g = cv.getContext('2d'), r = BR.d.rot % 4, work = brCompose(BR.s, true);
+  g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+  if (r === 1) g.setTransform(0, 1, -1, 0, cv.width, 0);
+  else if (r === 2) g.setTransform(-1, 0, 0, -1, cv.width, cv.height);
+  else if (r === 3) g.setTransform(0, -1, 1, 0, 0, cv.height);
+  g.drawImage(work, 0, 0); g.setTransform(1, 0, 0, 1, 0, 0);
+}
+function brCount() {
+  // separate pieces at a low resolution, ignoring specks
+  const k = Math.min(1, 500 / Math.max(BR.base.w, BR.base.h)), c = brCompose(k, false), g = c.getContext('2d');
+  const px = g.getImageData(0, 0, c.width, c.height).data, d = new Uint8Array(c.width * c.height);
+  for (let i = 0; i < d.length; i++) d[i] = px[i * 4 + 3] > 128 ? 1 : 0;
+  const { comps } = components(d, c.width, c.height, 1), total = comps.reduce((a, x) => a + x.area, 0);
+  const n = comps.filter(x => x.area >= total * 0.002).length;
+  $('brInfo').textContent = n > 1 ? `${n} separate pieces. Draw bridges to join them.` : 'One piece ✓';
+}
+function brToBase(e) {
+  const cv = $('brCv'), b = cv.getBoundingClientRect();
+  const vx = (e.clientX - b.left) * cv.width / b.width, vy = (e.clientY - b.top) * cv.height / b.height;
+  const W = BR.base.w * BR.s, H = BR.base.h * BR.s, r = BR.d.rot % 4;
+  let x, y;
+  if (r === 0) { x = vx; y = vy; } else if (r === 1) { x = vy; y = H - vx; } else if (r === 2) { x = W - vx; y = H - vy; } else { x = W - vy; y = vx; }
+  return [x / BR.s, y / BR.s];
+}
+function openBridges(d) {
+  BR.d = d; BR.base = getMask(d.img); BR.baseCv = maskCanvas(BR.base, [31, 41, 55]);
+  BR.strokes = (d.edit?.strokes || []).map(st => ({ ...st, pts: st.pts.map(p => [...p]) })); BR.live = null;
+  const odd = d.rot % 2 === 1, bw = odd ? BR.base.h : BR.base.w, bh = odd ? BR.base.w : BR.base.h;
+  BR.s = Math.min(1, 1100 / Math.max(bw, bh));
+  const cv = $('brCv'); cv.width = Math.round(bw * BR.s); cv.height = Math.round(bh * BR.s);
+  $('brTitle').textContent = `Bridges & trims · ${d.name}`;
+  $('brModal').showModal(); brWidthLabel(); brDraw(); brCount();
+}
+function brWidthLabel() {
+  const { v } = brPxPerIn(BR.d);
+  $('brWv').textContent = `${$('brW').value}in wide (design at ${fmtNominal(v)})`;
+}
+$('brMode').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; BR.mode = b.dataset.v; [...$('brMode').children].forEach(x => x.classList.toggle('on', x === b)); });
+$('brW').addEventListener('input', brWidthLabel);
+$('brUndo').addEventListener('click', () => { BR.strokes.pop(); brDraw(); brCount(); });
+$('brClear').addEventListener('click', () => { BR.strokes = []; brDraw(); brCount(); });
+$('brClose').addEventListener('click', () => $('brModal').close());
+$('brCv').addEventListener('pointerdown', e => {
+  e.preventDefault(); $('brCv').setPointerCapture(e.pointerId);
+  const w = parseFloat($('brW').value) * brPxPerIn(BR.d).ppi;
+  BR.live = { mode: BR.mode, w, pts: [brToBase(e)] }; brDraw();
+});
+$('brCv').addEventListener('pointermove', e => {
+  if (!BR.live) return;
+  const p = brToBase(e);
+  if (BR.live.mode === 'add') BR.live.pts = [BR.live.pts[0], p];   // bridges are straight
+  else BR.live.pts.push(p);
+  brDraw();
+});
+const brEnd = () => { if (!BR.live) return; BR.strokes.push(BR.live); BR.live = null; brDraw(); brCount(); };
+$('brCv').addEventListener('pointerup', brEnd); $('brCv').addEventListener('pointercancel', brEnd);
+$('brDone').addEventListener('click', () => {
+  const d = BR.d;
+  if (!BR.strokes.length) { delete d.edit; delete d.thumb; }
+  else {
+    const c = brCompose(1, false), px = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, m = new Uint8Array(c.width * c.height);
+    for (let i = 0; i < m.length; i++) m[i] = px[i * 4 + 3] > 128 ? 1 : 0;
+    const em = trimMask({ w: c.width, h: c.height, d: m, ch: BR.base.ch });
+    d.edit = { strokes: BR.strokes, m: em };
+    const t = maskCanvas(em, [0, 0, 0]), tc = document.createElement('canvas'), k = 120 / Math.max(em.w, em.h);
+    tc.width = Math.max(1, Math.round(em.w * k)); tc.height = Math.max(1, Math.round(em.h * k));
+    const tg = tc.getContext('2d'); tg.fillStyle = '#fff'; tg.fillRect(0, 0, tc.width, tc.height); tg.drawImage(t, 0, 0, tc.width, tc.height);
+    d.thumb = tc.toDataURL('image/png');
+  }
+  d.ver = (d.ver || 0) + 1; d._parts = null;
+  sheets.forEach(s => { if (s.lines.some(l => l.did === d.id)) { s.layout = null; s._keep = false; } });
+  $('brModal').close(); productChanged();
+});
+
 function renderSheetOptions() { document.querySelectorAll('.line select').forEach(sel => { const v = sel.value; sel.innerHTML = designs.map(d => `<option value="${d.id}">${d.name.replace(/</g, '&lt;')}</option>`).join(''); sel.value = v; }); }
 function renderSheets() {
   const box = $('sheets'); box.innerHTML = '';
